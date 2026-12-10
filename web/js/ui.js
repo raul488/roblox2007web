@@ -29,15 +29,15 @@ class UI {
    * FUN_005007a0 green, FUN_005007d0 blue, FUN_00500800 violet,
    * FUN_00500840 yellow, FUN_00500870 orange) plus the message-class
    * switch FUN_005b8060: 1=blue system, 2=red warn, 6=yellow tip. */
-  static PALETTE=['#0000ff','#ff0000','#b200ff','#ffff00','#00ff00','#ff8000']; // classic name-color cycle (order approx  getter family order)
-  playerColor(who){
-    let h=0;
-    for (let i=0;i<who.length;i++) h=(h*31+who.charCodeAt(i))>>>0;
-    this._nameColorCache=this._nameColorCache||{};
-    if (this._nameColorCache[who]==null)
-      this._nameColorCache[who]=this.constructor.PALETTE[h%this.constructor.PALETTE.length];
-    return this._nameColorCache[who];
+  /* Player-name palette FUN_00606840, indexed by FUN_00618530 & 7 */
+  static PALETTE=['#ad2323','#2a4bd7','#1d6914','#8126c0','#ff9233','#ffee33','#ffcdf3','#e9debb'];
+  /* FUN_006184d0: RSHash over the name bytes, masked to 31 bits */
+  static nameHash(s){
+    let h=0, a=63689;
+    for (const c of new TextEncoder().encode(String(s))){ h=(Math.imul(h,a)+c)>>>0; a=Math.imul(a,378551)>>>0; }
+    return h&0x7fffffff;
   }
+  playerColor(who){ return UI.PALETTE[UI.nameHash(who)&7]; }
   chat(msg, who, color){
     const line=document.createElement('div');
     line.className='chatLine';
@@ -145,6 +145,17 @@ class UI {
     if (this.$healthFill) this.$healthFill.style.height=(p*100)+'%';
     if (this.$healthHud && this.$healthHud.setAttribute)
       this.$healthHud.setAttribute('aria-valuenow', String(Math.round(p*100)));
+    /* FUN_0060d5f0 resizes every frame from the viewport height:
+     * bar h = viewH*0.125, w = h*0.1, caption = round(h*0.18).
+     * The CSS 10x100 / 18px are the 800px-tall values. */
+    const vh=(typeof window!=='undefined' && window.innerHeight)||800;
+    if (vh!==this._hudVH && typeof document!=='undefined' && document.getElementById){
+      this._hudVH=vh;
+      const h=vh*0.125, bar=document.getElementById('healthBar'), lab=document.getElementById('healthLabel');
+      if (bar){ bar.style.height=h+'px'; bar.style.width=(h*0.1)+'px'; }
+      if (this.$healthHud) this.$healthHud.style.width=(h*0.1)+'px';
+      if (lab) lab.style.fontSize=Math.round(h*0.18)+'px';
+    }
   }
 
   setTools(list){
@@ -208,21 +219,72 @@ class UI {
     }
   }
 
-  /* Player List rows for solo or a relay roster.  FUN_0060c210 draws the
-   * names with the white getter; only the leaderstat columns use the
-   * palette, so every name stays white here. */
+  /* Player List roster (solo or relay).  Drawn by renderPlayerList. */
   setPlayers(list){
+    this._players=(list||[]).map(p=>({ name:String(p.name||'Player'), host:!!p.host }));
+    this.renderPlayerList(true);
+  }
+
+  /* leaderstats columns (FUN_0060bd00 looks up each Player's "leaderstats")
+   * shortcut: column order = first appearance across players; the exe's
+   * record merge order was not traced. */
+  _leaderstats(){
+    const out={ cols:[], vals:{} };
+    const E=window.RBLXenv, pl=E&&E.state&&E.state.playersInst;
+    if (!pl) return out;
+    for (const p of pl.children||[]){
+      const ls=(p.children||[]).find(c=>c.props&&c.props.Name==='leaderstats');
+      if (!ls) continue;
+      const vals=[];
+      for (const v of ls.children||[]){
+        if (!v.props) continue;
+        let i=out.cols.indexOf(v.props.Name);
+        if (i<0){ i=out.cols.length; out.cols.push(v.props.Name); }
+        vals[i]=v.props.Value;
+      }
+      out.vals[p.props&&p.props.Name]=vals;
+    }
+    return out;
+  }
+
+  /* ScoreHud draw FUN_0060c210: line = 14*viewW/1024 (also the text
+   * size); width = 0.33*viewW, halved with only the name column;
+   * height = (rows+2.5)*line; header row at the top, players from 2 lines
+   * down; column 0 at the left edge, column i>0 at W/2+(i-1)*(W/2)/cols.
+   * Names use the hashed palette, everything else is white. */
+  renderPlayerList(force){
     const box=document.getElementById('playerList');
     if (!box) return;
-    const old=box.querySelectorAll('.plrow');
-    for (const row of old) row.remove();
-    for (const p of (list||[])){
-      const row=document.createElement('div');
-      row.className='plrow';
-      row.textContent=String(p.name||'Player');
-      if (p.host) row.title='Host';
-      box.appendChild(row);
-    }
+    const rows=this._players||[];
+    const st=this._leaderstats();
+    const vw=window.innerWidth||1024;
+    const key=JSON.stringify([rows, st, vw]);
+    if (!force && key===this._plKey) return;
+    this._plKey=key;
+    const line=vw*14/1024, cols=1+st.cols.length;
+    const W=vw*0.33*(cols===1? 0.5 : 1);
+    box.style.width=W+'px';
+    box.style.height=(rows.length+2.5)*line+'px';
+    box.style.fontSize=line+'px';
+    box.style.lineHeight=line+'px';
+    box.textContent='';
+    const put=(txt,col,row,color)=>{
+      const s=document.createElement('span');
+      s.className=row<0? 'plhead' : 'plrow';
+      s.textContent=txt;
+      s.style.left=(col===0? 0 : W/2+(col-1)*(W/2)/cols)+'px';
+      s.style.top=(row<0? 0 : (2+row)*line)+'px';
+      s.style.color=color;
+      if (row>=0 && col===0 && rows[row].host) s.title='Host';
+      box.appendChild(s);
+    };
+    put('Player List',0,-1,'#ffffff');
+    st.cols.forEach((c,i)=>put(String(c),i+1,-1,'#ffffff'));
+    rows.forEach((p,r)=>{
+      put(p.name,0,r,this.playerColor(p.name));
+      const v=st.vals[p.name]||[];
+      st.cols.forEach((c,i)=>put(v[i]==null? '' : String(v[i]),i+1,r,'#ffffff'));
+    });
   }
 
   /* HUD visibility for the join flow */

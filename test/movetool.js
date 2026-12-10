@@ -180,4 +180,17 @@ function runDrag(binType, sourceSize, targetSize, hit){
     'unanchored source must restore physics on release');
 }
 
+/* ShootTool slingshot (FUN_005c8fa0 + FUN_005a7a00): 85 studs/s on the lower
+ * arc that lands on the hit point under 196.2 gravity */
+{
+  const V3=function(x,y,z){ return {x,y,z}; }, spawn=V3(0,0,0), hit=V3(20,0,0);   /* in range: max reach v^2/g = 36.8 studs */
+  const v=TM.slingVel(V3(1,0,0), spawn, hit);
+  assert(Math.abs(Math.hypot(v.x,v.y,v.z)-85)<1e-6, 'sling speed 85');
+  const t=20/v.x, y=v.y*t-0.5*196.2*t*t;
+  assert(Math.abs(y)<1e-6 && v.y>0 && v.y<v.x, 'lower arc lands on target: y='+y);
+  const far=TM.slingVel(V3(1,0,0), spawn, V3(5000,0,0));
+  assert(Math.abs(Math.atan2(far.y,far.x)-Math.PI/4)<1e-9, 'out of range -> 45 deg');
+  const none=TM.slingVel(V3(0,0,-1), spawn, null);
+  assert(none.z===-85 && none.y===0, 'no hit -> straight');
+}
 console.log('ALL MOVETOOL TESTS PASSED');

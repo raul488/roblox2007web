@@ -30,10 +30,7 @@ function has(id, ...needles){
 }
 
 /* Player List: ScoreHud factory FUN_005d6830 anchors right/top 10/10. */
-has('playerList','top:10px','right:10px','width:178px');
-assert.ok(/#playerList b\{[^}]*font-weight:400/.test(html), 'player list header must be regular');
-assert.ok(/#playerList \.plrow\{[^}]*font-weight:400[^}]*color:#ffffff/.test(html),
-  'player list rows must be white regular, not palette blue');
+has('playerList','top:10px','right:10px','rgba(153,153,153,0.6)');
 
 /* HealthHud: FUN_005d69d0 margins 60/200, FUN_0060d5f0 10x100 bar. */
 has('healthHud','top:200px','right:60px');

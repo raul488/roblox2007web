@@ -237,6 +237,39 @@ class ToolManager {
     return !!E.state.world;
   }
   /* row-major 3x3 with LookVector = dir (col3 = -dir); camera-facing basis */
+  /* ShootTool aim (FUN_005c8fa0 / FUN_005c9230): the shot leaves the torso
+   * toward the mouse hit point; with no hit it follows the torso
+   * LookVector (-column 2).  Rig front is local -Z. */
+  static shotDir(character, w, ray){
+    const o=character.group.position;
+    const hit=w.rayHit(ray.origin, ray.dir, 2048);   // shortcut: 2048-stud pick, the exe's mouse range not mined
+    if (hit){
+      const d=hit.hit.clone().sub(o);
+      if (d.lengthSq()>1e-12) return { dir:d.normalize(), hit:hit.hit };
+    }
+    const a=character.group.rotation.y;
+    return { dir:new THREE.Vector3(-Math.sin(a), 0, -Math.cos(a)), hit:null };
+  }
+
+  /* Slingshot velocity (FUN_005c8fa0): 85 studs/s along the lower
+   * ballistic arc that reaches the hit point under 9.81*20 gravity
+   * (FUN_005a7a00; 45 deg when out of range).  No hit: straight dir*85. */
+  static slingVel(dir, spawn, hit){
+    const V=85.0, G=196.2;
+    if (!hit) return { x:dir.x*V, y:dir.y*V, z:dir.z*V };
+    let hx=hit.x-spawn.x, hz=hit.z-spawn.z;
+    const dy=hit.y-spawn.y, x=Math.hypot(hx,hz);
+    if (x>1e-6){ hx/=x; hz/=x; } else { hx=0; hz=0; }
+    const v2=V*V, disc=v2*v2-(G*x*x+2*dy*v2)*G;
+    let ang=Math.PI/4;
+    if (disc>0 && x>1e-6){
+      const r=Math.sqrt(disc);
+      ang=Math.min(Math.atan((v2+r)/(G*x)), Math.atan((v2-r)/(G*x)));
+    }
+    const c=Math.cos(ang);
+    return { x:hx*c*V, y:Math.sin(ang)*V, z:hz*c*V };
+  }
+
   static dirCF(dir){
     const d=dir.clone().normalize();
     // build any orthonormal right/up for the launch ray
@@ -899,10 +932,9 @@ class ToolManager {
        * shipped Rocket.rbxm and the script itself drives the 7*error servo */
       case 6:
         if (mouse.leftPressed){
-          const o=character.group.position.clone();
-          const spawn=o.add(ray.dir.clone().multiplyScalar(5.0));
+          const { dir }=ToolManager.shotDir(character, w, ray);
+          const spawn=character.group.position.clone().addScaledVector(dir, 5.0);
           if (this.gearLua()){
-            const dir=ray.dir.clone().normalize();
             const made=window.RBLXenv.spawnFromXml(window.CORE_ASSETS['fonts/Rocket.rbxm'],
               { cf:{pos:{x:spawn.x,y:spawn.y,z:spawn.z}, rot:ToolManager.dirCF(dir)},
                 velocity:{x:dir.x*60, y:dir.y*60, z:dir.z*60} });
@@ -910,7 +942,7 @@ class ToolManager {
             this.coolDown=3.0;
             if (made) break;
           }
-          this.rockets.push(new Rocket(this.scene, w, spawn, ray.dir));
+          this.rockets.push(new Rocket(this.scene, w, spawn, dir));
           window.Sounds.sound('Shoulder fired rocket.wav', {volume:0.5});
           this.coolDown=3.0;
         }
@@ -918,18 +950,18 @@ class ToolManager {
       /* 5 Slingshot  ShootTool port (FUN_005c8f70); muzzle 85 from decomp */
       case 5:
         if (mouse.leftPressed){
-          const o=character.group.position.clone();
-          const spawn=o.add(ray.dir.clone().multiplyScalar(3.0));
+          const { dir, hit }=ToolManager.shotDir(character, w, ray);
+          const spawn=character.group.position.clone().addScaledVector(dir, 3.0);
+          const vel=ToolManager.slingVel(dir, spawn, hit);
           if (this.gearLua()){
-            const dir=ray.dir.clone().normalize();
             const made=window.RBLXenv.spawnFromXml(window.CORE_ASSETS['fonts/SlingshotPellet.rbxm'],
               { cf:{pos:{x:spawn.x,y:spawn.y,z:spawn.z}, rot:ToolManager.dirCF(dir)},
-                velocity:{x:dir.x*85, y:dir.y*85, z:dir.z*85} });
+                velocity:{x:vel.x, y:vel.y, z:vel.z} });
             window.Sounds.sound('Rubber band sling shot.wav', {volume:0.55});
             this.coolDown=0.45;
             if (made) break;
           }
-          this.pellets.push(new Pellet(this.scene, w, spawn, ray.dir));
+          this.pellets.push(new Pellet(this.scene, w, spawn, new THREE.Vector3(vel.x, vel.y, vel.z)));
           window.Sounds.sound('Rubber band sling shot.wav', {volume:0.55});
           this.coolDown=0.45;
         }

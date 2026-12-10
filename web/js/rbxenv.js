@@ -2958,10 +2958,6 @@ function applyTeamVisuals(){
   const id=state.playerTeamColor;
   const css=teamColorCSS(id, id==null);
   if (state.character&&state.character.setTagColor) state.character.setTagColor(css);
-  if (typeof document!=='undefined' && typeof document.querySelector==='function'){
-    const row=document.querySelector('#playerList .plrow');
-    if (row) row.style.color=id==null? '#0000ff' : css;
-  }
 }
 function setPlayerTeam(team){
   const valid=isTeamInst(team)&&team.parent===findService('Teams');

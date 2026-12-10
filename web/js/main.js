@@ -134,7 +134,11 @@ function boot(){
   };
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
   scene=new THREE.Scene();
-  camera=new THREE.PerspectiveCamera(70, 1, 0.4, 6000);
+  /* RBX::Camera ctor (FUN_00590aa0) sets G3D GCamera field of view
+   * 1.0471976 rad = 60 deg, HORIZONTAL in G3D 6 (left to right edge);
+   * near plane is GCamera's 0.1 (FUN_004fbd80).  Far is +Inf there.
+   * shortcut: far clamped to 6000 (sky box is 4000); fine until a place needs farther. */
+  camera=new THREE.PerspectiveCamera(60, 1, 0.1, 6000);
   window.__camera=camera;          // world.rayFromCamera fallback
   tagCanvas=document.getElementById('tagLayer');
   tagCtx=tagCanvas&&tagCanvas.getContext?tagCanvas.getContext('2d'):null;
@@ -173,6 +177,8 @@ function resize(){
   const w=window.innerWidth, h=window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect=w/h;
+  /* three.js fov is vertical: convert the exe's 60 deg horizontal FOV */
+  camera.fov=2*Math.atan(Math.tan(Math.PI/6)/camera.aspect)*180/Math.PI;
   camera.updateProjectionMatrix();
   if (tagCanvas&&tagCtx){
     const dpr=Math.min(window.devicePixelRatio||1, 2);
@@ -763,6 +769,7 @@ function step(dt){
   }
   t2=performance.now(); perf.luaMs+=t2-t; t=t2;
   if (character) ui.health(character.health/character.maxHealth);
+  if (ui.renderPlayerList) ui.renderPlayerList();
   perf.uiMs+=performance.now()-t;
 }
 
