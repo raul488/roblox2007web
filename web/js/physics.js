@@ -24,17 +24,6 @@ class Humanoid {
     this.jumpLatch=false;
     this.jumping=false;
     this.jumpTime=0;           // Jumping state safety window (decomp ~0.5 s)
-    /* Climbing (ladders/trusses)  a real state, not the 2007 quirk.
-     * The mined rate is 0.7 × WalkSpeed: FUN_005e9b90 sets
-     * vy = sqrt(vx²+vy²+vz²)·0.7 (:477260-477268); 0.7f lives at VA
-     * 0x7a03d0 and WalkSpeed 16.0f at 0x7ad42c. The original triggered it
-     * from a downward "ground ahead" ray (FUN_005e96b0, 0.8·size long,
-     * :477019), which chained only while rung gaps stayed under ~1.2 studs;
-     * this port attaches to a whole ladder volume instead. */
-    this.climbing=false;
-    this.climbVol=null;
-    this.climbN={x:0,z:0};
-    this.climbSpeed=this.walkSpeed*0.7;
   }
   /* velocity is owned by the character (scripts read/write it
    * the pads' Torso.Velocity=(0,200,0) port writes straight to it) */
@@ -223,7 +212,6 @@ class Humanoid {
      * movement values, so mirror them every step. */
     if (typeof c.walkSpeed==='number' && isFinite(c.walkSpeed)) this.walkSpeed=c.walkSpeed;
     if (typeof c.jumpVelocity==='number' && isFinite(c.jumpVelocity)) this.jumpPower=c.jumpVelocity;
-    this.climbSpeed=this.walkSpeed*0.7;
     /* rides: dynamic assemblies (beacon pads, debris stacks) translate the
      * character standing on them before its own gravity acts */
     if (!this.remote && window.RBLXdyn){
@@ -243,24 +231,20 @@ class Humanoid {
     if (want.lengthSq()>1) want.normalize();
     want.multiplyScalar(this.walkSpeed);
 
-    /* ---- climbing ---- */
-    if (this.climbing){
-      this._climbStep(dt, input);
-      return;
-    }
-    /* walking/pushing into a ladder or truss attaches to it */
-    if (want.lengthSq()>0.001 && this._tryClimb(want, input)){
-      this._climbStep(dt, input);
-      return;
-    }
-
     /* FUN_005e9b90 (Running): desired horizontal velocity is
      * MoveDirection * 16  the ground state tracks it directly. Air keeps
      * a small control lerp; the decomp base state is force-based (PD 1250)
      * and is approximated here by the kinematic solver. */
+    c.climbing=false;                   /* set only by the Running-state ray boost */
     if (this.onGround){
       if (want.lengthSq()>0.001){
         v.x=want.x; v.z=want.z;
+        if (this._rayBoost(want)){
+          /* FUN_005e9b90 :477260-477268: vx,vz *= 0.7, vy = |v|*0.7 */
+          c.climbing=true;
+          v.y=Math.max(v.y, Math.hypot(want.x,want.z)*0.7);
+          v.x*=0.7; v.z*=0.7;
+        }
       } else {
         const damp=Math.max(0.002, Math.pow(this.friction, dt*60)); // classic friction per tick
         v.x*=damp; v.z*=damp;
@@ -434,137 +418,19 @@ class Humanoid {
     return true;
   }
 
-  /* ---------------- climbing (ladders / TrussParts) ----------------
-   * The 2007 engine had no ladder state: a downward ray from the torso
-   * (FUN_005e96b0) found ground/next rung ahead and the Running state then
-   * forced vy = 0.7·speed every tick (FUN_005e9b90). That only chained while
-   * gaps stayed under the ray reach (~1.2 studs) and could not be held or
-   * reversed. Here a ladder model/truss is one climb VOLUME: the body
-   * overlaps it, W/S drive up/down, no input holds, jump detaches, and the
-   * top steps out. Rate is still the mined 0.7 × WalkSpeed. */
-  _climbVolumes(){
-    const w=this.world;
-    if (!w) return [];
-    if (w._climbDirty && w._rebuildClimbVolumes) w._rebuildClimbVolumes();
-    return w.climbVolumes||[];
-  }
-
-  _findClimb(want, input){
-    const p=this.c.group.position;
-    const feet=p.y-3.0, head=p.y+2.1;
-    const axis=(input&&input.climbAxis)||0;
-    let best=null, bestD=1e9;
-    for (const vol of this._climbVolumes()){
-      if (!vol || !vol.parts || !vol.parts.length) continue;
-      /* vertical overlap with the ladder; the small top lip lets a climber
-       * standing on the top rung grab it again to climb down */
-      if (vol.max.y < feet-0.35 || vol.min.y > head-0.2) continue;
-      const dxl=p.x-vol.min.x, dxr=vol.max.x-p.x;
-      const dzl=p.z-vol.min.z, dzr=vol.max.z-p.z;
-      const ox=Math.max(vol.min.x-p.x, 0, p.x-vol.max.x);
-      const oz=Math.max(vol.min.z-p.z, 0, p.z-vol.max.z);
-      const d=Math.hypot(ox,oz);
-      if (d>1.05) continue;                    // touching/near the ladder only
-      /* outward normal of the face the climber is nearest to */
-      const m=Math.min(dxl,dxr,dzl,dzr);
-      let nx=0, nz=0;
-      if (m===dxl) nx=-1; else if (m===dxr) nx=1;
-      else if (m===dzl) nz=-1; else nz=1;
-      const atTop=feet>=vol.max.y-0.35;
-      /* standing on the top rung, W must STEP OFF onto the platform  only
-       * S (axis<0, "climb down") re-grabs the ladder there */
-      if (atTop && axis>0) continue;
-      if (want){
-        const wl=Math.hypot(want.x,want.z);
-        const into=wl>0.1 ? (want.x*(-nx)+want.z*(-nz))/wl : 0;
-        /* must be pushing INTO the ladder, not walking along it  except
-         * at the top, where S (which moves the body away) grabs to descend */
-        if (!(into>=0.25 || (atTop && axis<0))) continue;
-      }
-      if (d<bestD){ bestD=d; best={vol, nx, nz}; }
-    }
-    return best;
-  }
-
-  _tryClimb(want, input){
-    const hit=this._findClimb(want, input);
-    if (!hit) return false;
-    this._enterClimb(hit.vol, hit.nx, hit.nz);
-    return true;
-  }
-
-  _enterClimb(vol, nx, nz){
-    const c=this.c, p=c.group.position;
-    this.climbing=true;
-    this.climbVol=vol;
-    this.climbN={x:nx, z:nz};
-    this.velocity.set(0,0,0);
-    this.jumping=false;
-    this.onGround=false;
-    this.groundLook=null;
-    /* hug the face  torso centre 0.55 out; the yawed footprint half-depth
-     * is 0.72, so the feet still overlap the top rung (standing on the
-     * ladder top after the exit) while the chest is against the rungs */
-    if (nx) p.x=(nx>0?vol.max.x:vol.min.x)+nx*0.55;
-    if (nz) p.z=(nz>0?vol.max.z:vol.min.z)+nz*0.55;
-    c.group.rotation.y=Math.atan2(nx, nz);   // face the ladder (rig front −Z)
-    c.climbing=true; c.onGround=false; c.groundLook=null;
-  }
-
-  _exitClimb(){
-    this.climbing=false;
-    this.climbVol=null;
-    if (this.c) this.c.climbing=false;
-  }
-
-  _climbStep(dt, input){
-    const c=this.c, p=c.group.position, v=this.velocity, vol=this.climbVol;
-    if (!vol || !vol.parts || !vol.parts.length ||
-        (vol.parts[0] && vol.parts[0].destroyed)){
-      this._exitClimb(); return;
-    }
-    const axis=(input && input.climbAxis)||0;
-    v.x=0; v.z=0; v.y=axis*this.climbSpeed;
-    p.y+=v.y*dt;
-    /* stay snapped to the face while climbing */
-    if (this.climbN.x) p.x=(this.climbN.x>0?vol.max.x:vol.min.x)+this.climbN.x*0.55;
-    if (this.climbN.z) p.z=(this.climbN.z>0?vol.max.z:vol.min.z)+this.climbN.z*0.55;
-    c.group.rotation.y=Math.atan2(this.climbN.x, this.climbN.z);
-    /* Space = push off the ladder */
-    if (input && input.jump && !this.jumpLatch){
-      this.jumpLatch=true;
-      if (!this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
-        window.RBLXenv.fireHumanoidEvent('Jumping', [true]);
-      this._exitClimb();
-      v.x=this.climbN.x*8; v.z=this.climbN.z*8; v.y=this.jumpPower;
-      this.jumping=true; this.jumpTime=0;
-      this.onGround=false;
-      if (c.onJumped) c.onJumped();
-      return;
-    }
-    if (!(input && input.jump)) this.jumpLatch=false;
-    const feet=p.y-3.0;
-    /* top: step onto the ladder instead of climbing into air */
-    if (feet>=vol.max.y-0.02 && axis>0){
-      this._exitClimb();
-      p.y=vol.max.y+3.0;                  // feet on the top face
-      v.set(0,0,0);
-      this.onGround=true;
-      c.onGround=true;
-      return;
-    }
-    /* bottom: slid off the last rung, or deliberately climbed down past it */
-    if (feet<vol.min.y-1.2 || (axis<0 && feet<=vol.min.y+0.02)){
-      this._exitClimb();
-      if (v.y>0) v.y=0;
-      this.onGround=false;
-      c.onGround=false;
-      return;
-    }
-    if (feet>vol.max.y) p.y=vol.max.y+3.0;      // hold at the top while idle
-    this.onGround=false;
-    this.groundLook=null;
-    c.onGround=false; c.climbing=true; c.groundLook=null;
+  /* FUN_005e96b0 (Running state "ground ahead" ray): a G3D::Ray from the
+   * torso, one Torso.Size.z along the move direction (:476989), at the torso
+   * bottom (y - Torso.Size.y/2), pointing straight DOWN, length
+   * 0.8 * Left Leg Size.y (:477019). A hit strictly below the origin makes
+   * the Running state boost (see step). Rig sizes are character.rbxm's
+   * (torso 2x2x1, legs 2 tall). No ladder class exists in the exe. */
+  _rayBoost(want){
+    const w=this.world, p=this.c.group.position;
+    const l=Math.hypot(want.x,want.z);
+    if (!w || !w.rayHit || l<1e-6) return false;
+    const o={ x:p.x+want.x/l*1.0, y:p.y-1.0, z:p.z+want.z/l*1.0 };
+    const h=w.rayHit(o, {x:0,y:-1,z:0}, 2.0*0.8);
+    return !!(h && h.distance>0);
   }
 
   _sweep(axis){

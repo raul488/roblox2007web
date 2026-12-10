@@ -434,13 +434,6 @@ class WorldBuilder {
      * individual (hidden) meshes so mutations can pull them back out. */
     this._staticBatch=null;       // [Mesh,...]
     this._batchDirty=true;
-    /* climbable geometry (Humanoid Climbing): TrussParts and brick ladders.
-     * Crossroads' ladders are Models named "Ladder" built from ordinary
-     * bricks, so the parts are grouped by that model and their boxes unioned
-     * into ONE climb volume  rung gaps never break the climb. */
-    this._climbLooks=[];          // look records flagged climbable
-    this.climbVolumes=[];         // [{min,max,parts,group}]
-    this._climbDirty=false;
     /* explicit JointInstance records (Weld/Glue/Motor/RotateP/RotateV).
      * rbxenv fills this map as joints are loaded/parented; dynamics reads it
      * at each re-cluster. */
@@ -1454,21 +1447,6 @@ class WorldBuilder {
     }
     this.partLook.set(part, look);
     if (part.cls==='SpawnLocation') this.spawnPoints.push(look);
-    /* climbable geometry  TrussPart class, or a brick part inside a Model
-     * named "Ladder" (Crossroads' shipped ladders). The enclosing box is
-     * kept even for non-colliding parts so the volume is complete. */
-    const cg=this._climbGroup(part);
-    if (cg){
-      look.climb=true; look.climbGroup=cg;
-      let hx=size.x/2, hy=size.y/2, hz=size.z/2;
-      const ex=Math.abs(R[0])*hx+Math.abs(R[1])*hy+Math.abs(R[2])*hz;
-      const ey=Math.abs(R[3])*hx+Math.abs(R[4])*hy+Math.abs(R[5])*hz;
-      const ez=Math.abs(R[6])*hx+Math.abs(R[7])*hy+Math.abs(R[8])*hz;
-      look.volAABB={ min:{x:P.x-ex, y:P.y-ey, z:P.z-ez},
-                     max:{x:P.x+ex, y:P.y+ey, z:P.z+ez} };
-      this._climbLooks.push(look);
-      this._climbDirty=true;
-    }
     /* runtime-built parts start in their own assembly; the next ClumpStage
      * re-evaluates surface joints against neighbours (AutoJoin on contact) */
     if (window.RBLXdyn&&window.RBLXdyn._ready) window.RBLXdyn.attach(look);
@@ -1478,45 +1456,6 @@ class WorldBuilder {
      * shot (a visible stall when firing). */
     if (this._batchable(look)) this.markStaticDirty();
     return look;
-  }
-
-  /* nearest ancestor (or the part itself) named "Ladder", or a TrussPart */
-  _climbGroup(part){
-    if (!part) return null;
-    if (part.cls==='TrussPart') return part;
-    let it=part, n=0;
-    while (it && n++<10){
-      const nm=(it.props && it.props.Name)||'';
-      if (/ladder/i.test(nm)) return it;
-      it=it.parent;
-    }
-    return null;
-  }
-
-  /* union each ladder model's part boxes into one climb volume  the shipped
-   * Crossroads ladder is rails + five separate rungs with 2-stud gaps, so a
-   * per-part volume would drop the climber between rungs */
-  _rebuildClimbVolumes(){
-    const groups=new Map();
-    const live=[];
-    for (const look of this._climbLooks){
-      if (!look || look.destroyed || !look.volAABB) continue;
-      live.push(look);
-      const g=look.climbGroup||look;
-      let v=groups.get(g);
-      if (!v){
-        v={ min:{x: 1e9, y: 1e9, z: 1e9}, max:{x:-1e9, y:-1e9, z:-1e9}, parts:[] };
-        groups.set(g, v);
-      }
-      const a=look.volAABB;
-      v.min.x=Math.min(v.min.x,a.min.x); v.max.x=Math.max(v.max.x,a.max.x);
-      v.min.y=Math.min(v.min.y,a.min.y); v.max.y=Math.max(v.max.y,a.max.y);
-      v.min.z=Math.min(v.min.z,a.min.z); v.max.z=Math.max(v.max.z,a.max.z);
-      v.parts.push(look);
-    }
-    this._climbLooks=live;   // drop destroyed/restored records (restorePart re-adds)
-    this.climbVolumes=Array.from(groups.values());
-    this._climbDirty=false;
   }
 
   /* Build just the render object for a part. Kept separate from buildPart so
@@ -1927,7 +1866,6 @@ class WorldBuilder {
     const look=this.partLook.get(inst);
     if (!look || look.destroyed) return;
     look.destroyed=true;
-    if (look.climb) this._climbDirty=true;      /* drop its climb volume */
     if (window.RBLXdyn) window.RBLXdyn.detach(look);   /* weld breaks through the hole */
     if (look.obj){
       look.obj.visible=false;
@@ -2031,7 +1969,6 @@ class WorldBuilder {
         this.buildPart(inst); count++;
       }
     }
-    this._rebuildClimbVolumes();   // ladder models → one climb volume each
     this._buildControllerFlags(parsed);
     for (const inst of parsed.instances){
       if (inst.cls==='HopperBin'){ this.hoppers.push(inst); this.inventory.push(inst); }

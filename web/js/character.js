@@ -94,7 +94,7 @@ class Character {
     this.lastMoveT=0;
     this.footStepT=0;
     this.toolEquipped=false;
-    this.climbing=false;              // physics sets this on a ladder/truss
+    this.climbing=false;              // set by the Running-state ray boost (physics.js _rayBoost)
     this.animateLua=false;            // true once the shipped Animate script runs
     this.remote=false;                // replicated avatar: no local input/sounds/events
     liveTags.add(this);               // screen-space overhead tag (renderTags)

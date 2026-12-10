@@ -2329,16 +2329,6 @@ function placePart(inst, cf){
     look.aabb.min={x:pos.x-ex, y:pos.y-ey, z:pos.z-ez};
     look.aabb.max={x:pos.x+ex, y:pos.y+ey, z:pos.z+ez};
   }
-  /* a moved ladder/truss part must move its climb volume too */
-  if (look.climb){
-    const s=look.size, hx=s.x/2, hy=s.y/2, hz=s.z/2;
-    const ex=Math.abs(rot[0])*hx+Math.abs(rot[1])*hy+Math.abs(rot[2])*hz;
-    const ey=Math.abs(rot[3])*hx+Math.abs(rot[4])*hy+Math.abs(rot[5])*hz;
-    const ez=Math.abs(rot[6])*hx+Math.abs(rot[7])*hy+Math.abs(rot[8])*hz;
-    look.volAABB={ min:{x:pos.x-ex, y:pos.y-ey, z:pos.z-ez},
-                   max:{x:pos.x+ex, y:pos.y+ey, z:pos.z+ez} };
-    if (state.world) state.world._climbDirty=true;
-  }
   state.poseRev++;
   staticDirty(look);
   netMark(inst);

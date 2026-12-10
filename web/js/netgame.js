@@ -13,7 +13,7 @@
   "use strict";
 
   var THREE = window.THREE;
-  var ZERO_INPUT = { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 };
+  var ZERO_INPUT = { moveDir: new THREE.Vector3(), jump: false };
   var SNAPSHOT_HZ = 30;
   var INPUT_HZ = 60;
   var INPUT_TIMEOUT = 500;
@@ -465,8 +465,6 @@
       c.jumpLatch = false;
       c.jumpTime = 0;
       c.climbing = false;
-      c.climbVol = null;
-      c.climbN = { x: 0, z: 0 };
       c.groundLook = null;
     }
 
@@ -522,7 +520,7 @@
             alive: true,
             hasTarget: false,
             avatar: null,
-            input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
+            input: { moveDir: new THREE.Vector3(), jump: false },
             lastInput: 0,
             inputSeq: 0,
             ack: null,
@@ -614,7 +612,6 @@
           );
           if (rec.input.moveDir.lengthSq() > 1) rec.input.moveDir.normalize();
           rec.input.jump = d.j === true;
-          rec.input.climbAxis = clampNum(d.c, -1, 1, 0);
           var seq = Math.floor(Number(d.s));
           if (Number.isFinite(seq) && seq >= 0) {
             rec.inputSeq = seq;
@@ -812,7 +809,6 @@
           if (now - rec.lastInput > INPUT_TIMEOUT) {
             rec.input.moveDir.set(0, 0, 0);
             rec.input.jump = false;
-            rec.input.climbAxis = 0;
           }
           /* Remote characters are not part of the host's single-character
            * dynamics carry.  Compare the support they stood on last tick
@@ -1054,8 +1050,7 @@
         s: this.inputSeq,
         x: md ? +md.x.toFixed(3) : 0,
         z: md ? +md.z.toFixed(3) : 0,
-        j: !!(this.input && this.input.jump),
-        c: (this.input && this.input.climbAxis) || 0
+        j: !!(this.input && this.input.jump)
       });
     }
 
@@ -1200,7 +1195,7 @@
             alive: true,
             hasTarget: false,
             avatar: null,
-            input: { moveDir: new THREE.Vector3(), jump: false, climbAxis: 0 },
+            input: { moveDir: new THREE.Vector3(), jump: false },
             lastInput: 0,
             inputSeq: 0,
             ack: null,

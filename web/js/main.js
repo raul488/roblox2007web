@@ -758,7 +758,6 @@ function step(dt){
   const fwd=(keys.has('w')?1:0)-(keys.has('s')?1:0);
   const side=(keys.has('d')?1:0)-(keys.has('a')?1:0);
   input.jump=keys.has(' ');
-  input.climbAxis=fwd;   /* on a ladder W climbs up, S climbs down */
   let t=performance.now();
   if (window.RBLXdyn&&window.RBLXdyn._ready) window.RBLXdyn.step(dt);   /* assembly physics */
   let t2=performance.now(); perf.dynMs+=t2-t; t=t2;

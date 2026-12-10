@@ -155,9 +155,9 @@ async function main() {
 
   hostSession.onMessage({ from: 'join', d: { k: 'i', x: 1, z: 0, j: false, c: 0 } });
   const before = remote.character.group.position.x;
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
   assert.ok(remote.character.group.position.x > before, 'host did not simulate remote input');
 
   const snap = hostSession.sent.filter(m => m.k === 's').pop();
@@ -233,7 +233,7 @@ async function main() {
     }
   });
   const beforeLerp = hostAvatar.character.group.position.x;
-  client.step(1 / 30, { moveDir: new V3(1, 0, 0), jump: false, climbAxis: 0 }, clientChar, null);
+  client.step(1 / 30, { moveDir: new V3(1, 0, 0), jump: false }, clientChar, null);
   assert.ok(hostAvatar.character.group.position.x > beforeLerp, 'remote interpolation did not move');
   assert.ok(clientSession.sent.some(m => m.k === 'i' && m.x === 1), 'client did not send input');
 
@@ -241,7 +241,7 @@ async function main() {
   remoteRec.velocity.set(0, 0, 0);
   const glideFrom = hostAvatar.character.group.position.x;
   remoteRec.target.set(glideFrom + 20, hostAvatar.character.group.position.y, hostAvatar.character.group.position.z);
-  client.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, clientChar, null);
+  client.step(1 / 60, { moveDir: new V3(), jump: false }, clientChar, null);
   const glided = hostAvatar.character.group.position.x - glideFrom;
   assert.ok(glided > 0.4 && glided < 0.6,
     'a large remote target jump was not capped (' + glided + ')');
@@ -333,7 +333,7 @@ async function main() {
     d:{ k:'tool', e:0, p:true, f:true, x:100, y:100,
         o:[0,3,0], d:[0,0,-1] }
   });
-  host.step(1 / 60, { moveDir:new V3(), jump:false, climbAxis:0 }, hostChar, null);
+  host.step(1 / 60, { moveDir:new V3(), jump:false }, hostChar, null);
   assert.ok(remote.tool.tm.updates > 0, 'host did not update the remote tool');
   assert.strictEqual(remote.tool.mouse.leftPressed, false);
 
@@ -341,7 +341,7 @@ async function main() {
   assert.ok(clientSession.sent.some(m => m.k === 'tool' && m.e === 1 && m.b === 6));
   assert.strictEqual(clientChar.toolVisual, 6);
   client.setMouse({ x:100, y:100, leftPressed:true, leftDown:true }, null);
-  client.step(1 / 30, { moveDir:new V3(), jump:false, climbAxis:0 }, clientChar, null);
+  client.step(1 / 30, { moveDir:new V3(), jump:false }, clientChar, null);
   assert.ok(clientSession.sent.some(m => m.k === 'tool' && m.e === 0 && m.p === true));
 
   /* Custom BinType 0 gear cannot be proxied; selecting it clears the
@@ -369,7 +369,6 @@ async function main() {
   assert.ok(Number.isFinite(remote.input.moveDir.x), 'input x was not finite');
   assert.ok(Math.hypot(remote.input.moveDir.x, remote.input.moveDir.z) <= 1.0001,
     'input vector was not clamped');
-  assert.strictEqual(remote.input.climbAxis, 0);
   assert.strictEqual(remote.input.jump, false, 'truthy non-boolean jump was accepted');
 
   /* Invalid tool events are ignored; the equipped tool stays as it was. */
@@ -394,29 +393,29 @@ async function main() {
    * joiner's own local body all come back after the 5 s timer. */
   hostChar.alive = false;
   hostChar.health = 0;
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
   assert.ok(host.localRespawnAt > 0, 'host did not schedule a local respawn');
   host.localRespawnAt = performance.now() - 1;
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
   assert.strictEqual(hostChar.alive, true, 'host local respawn failed');
   assert.strictEqual(hostChar.health, 100);
 
   remote.character.alive = false;
   remote.character.health = 0;
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
   assert.ok(remote.respawnAt > 0, 'host did not schedule a remote respawn');
   remote.respawnAt = performance.now() - 1;
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
   assert.strictEqual(remote.character.alive, true, 'host remote respawn failed');
   assert.strictEqual(remote.character.health, 100);
 
   /* A remote standing on a moving assembly is carried by its support. */
   const supportLook = { destroyed:false, cf:{ pos:{x:0,y:0,z:0}, rot:[1,0,0,0,1,0,0,0,1] } };
   remote.character.groundLook = supportLook;
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
   const carryStart = remote.character.group.position.x;
   supportLook.cf.pos.x = 5;
-  host.step(1 / 60, { moveDir: new V3(), jump: false, climbAxis: 0 }, hostChar, null);
+  host.step(1 / 60, { moveDir: new V3(), jump: false }, hostChar, null);
   assert.ok(remote.character.group.position.x > carryStart, 'remote did not ride the moving support');
 
   clientChar.alive = false;
@@ -462,7 +461,7 @@ async function main() {
       ]
     }
   });
-  client.step(1 / 30, { moveDir: new V3(), jump: false, climbAxis: 0 }, clientChar, null);
+  client.step(1 / 30, { moveDir: new V3(), jump: false }, clientChar, null);
   assert.strictEqual(hostAvatar.character.alive, false, 'client remote death failed');
   clientSession.onMessage({
     from: 'host',
