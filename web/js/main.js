@@ -435,7 +435,6 @@ async function spawn(parsed, netMode){
   character.onDeath=()=>{
     ui.notify('You died.' + (netMode ? ' Respawning in 5 seconds...' : ''));
     if (!netMode) {
-      if (sjobs) sjobs.registerWipeout();
       setTimeout(spawnAll, 5000);      // PlaySolo: Died:connect → wait(5) → LoadCharacter
     }
   };

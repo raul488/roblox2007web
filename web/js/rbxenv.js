@@ -100,19 +100,21 @@ const V3MT={
     if (!o.pv) throw new L.LuaThrow('attempt to index a Vector3 value badly');
     const pv=o.pv;
     switch (k){
-      case 'x': case 'X': return [pv[0]];
-      case 'y': case 'Y': return [pv[1]];
-      case 'z': case 'Z': return [pv[2]];
-      case 'magnitude': case 'Magnitude':
-        return [Math.hypot(pv[0],pv[1],pv[2])];
-      case 'unit': case 'Unit': {
+      case 'x': return [pv[0]];
+      case 'y': return [pv[1]];
+      case 'z': return [pv[2]];
+      case 'magnitude': return [Math.hypot(pv[0],pv[1],pv[2])];
+      case 'unit': {
         const m=Math.hypot(pv[0],pv[1],pv[2])||1;
         return [V3(pv[0]/m, pv[1]/m, pv[2]/m)];
       }
-      case 'dot': case 'Dot': case 'cross': case 'Cross':
-        throw new L.LuaThrow('Vector3:'+k+' is not needed by the 2007 scripts (use component math)');
+      case 'lerp': return [mkM(a=>{
+        const u=num3(a[0]), w=num3(a[1]), t=ton(a[2]);
+        if (!u||!w) throw new L.LuaThrow('Vector3 expected');
+        return [V3(u[0]+(w[0]-u[0])*t, u[1]+(w[1]-u[1])*t, u[2]+(w[2]-u[2])*t)];
+      })];
     }
-    return [undefined];
+    throw new L.LuaThrow(k+' is not a valid member');
   },
   __newindex(){ throw new L.LuaThrow('attempt to assign into a Vector3 value'); },
   __add(args){
@@ -191,6 +193,30 @@ function cfMulV3(a, p){
     R[3]*w[0] + R[4]*w[1] + R[5]*w[2] + P.y,
     R[6]*w[0] + R[7]*w[1] + R[8]*w[2] + P.z);
 }
+function cfArg(c){
+  if (!c||!c.pos||!c.rot) throw new L.LuaThrow('CFrame expected');
+  return c;
+}
+function cfInv(c){ const r=cfInverse(c); return CF(r.pos, r.rot); }   /* Lua-facing inverse */
+function cfRotV3(R, p){
+  const w=num3(p); if (!w) throw new L.LuaThrow('Vector3 expected');
+  return V3(R[0]*w[0]+R[1]*w[1]+R[2]*w[2], R[3]*w[0]+R[4]*w[1]+R[5]*w[2], R[6]*w[0]+R[7]*w[1]+R[8]*w[2]);
+}
+/* G3D Matrix3 builders behind CFrame.fromEulerAnglesXYZ / fromAxisAngle */
+function rotXYZ(x,y,z){                /* Rx(x)*Ry(y)*Rz(z) */
+  const cx=Math.cos(x), sx=Math.sin(x), cy=Math.cos(y), sy=Math.sin(y), cz=Math.cos(z), sz=Math.sin(z);
+  return [cy*cz, -cy*sz, sy,
+          cz*sx*sy+cx*sz, cx*cz-sx*sy*sz, -cy*sx,
+          -cx*cz*sy+sx*sz, cz*sx+cx*sy*sz, cx*cy];
+}
+function rotAxis(ax, a){
+  const w=num3(ax); if (!w) throw new L.LuaThrow('Vector3 expected');
+  const m=Math.hypot(w[0],w[1],w[2])||1, x=w[0]/m, y=w[1]/m, z=w[2]/m;
+  const c=Math.cos(a), s=Math.sin(a), t=1-c;
+  return [t*x*x+c, t*x*y-s*z, t*x*z+s*y,
+          t*x*y+s*z, t*y*y+c, t*y*z-s*x,
+          t*x*z-s*y, t*y*z+s*x, t*z*z+c];
+}
 const CFMT={
   __eq(args){
     const a=args[0], b=args[1];
@@ -204,15 +230,20 @@ const CFMT={
     const o=args[0], k=String(args[1]);
     const v=cfView(o);
     switch (k){
-      case 'p': case 'P': case 'position':
-        return [V3(o.pos.x, o.pos.y, o.pos.z)];
-      case 'lookVector': case 'LookVector':
-        return [V3(-v.zv.x, -v.zv.y, -v.zv.z)];   /* LookVector = -col3 */
-      case 'xVector': case 'XVector': return [V3(v.xv.x, v.xv.y, v.xv.z)];
-      case 'yVector': case 'YVector': return [V3(v.yv.x, v.yv.y, v.yv.z)];
-      case 'zVector': case 'ZVector': return [V3(v.zv.x, v.zv.y, v.zv.z)];
+      case 'p': return [V3(o.pos.x, o.pos.y, o.pos.z)];
+      case 'x': return [o.pos.x];
+      case 'y': return [o.pos.y];
+      case 'z': return [o.pos.z];
+      case 'lookVector': return [V3(-v.zv.x, -v.zv.y, -v.zv.z)];   /* LookVector = -col3 */
+      case 'inverse': return [mkM(a=>[cfInv(cfArg(a[0]))])];
+      case 'toWorldSpace': return [mkM(a=>[cfMulCF(cfArg(a[0]), cfArg(a[1]))])];
+      case 'toObjectSpace': return [mkM(a=>[cfMulCF(cfInv(cfArg(a[0])), cfArg(a[1]))])];
+      case 'pointToWorldSpace': return [mkM(a=>[cfMulV3(cfArg(a[0]), a[1])])];
+      case 'pointToObjectSpace': return [mkM(a=>[cfMulV3(cfInv(cfArg(a[0])), a[1])])];
+      case 'vectorToWorldSpace': return [mkM(a=>[cfRotV3(cfArg(a[0]).rot, a[1])])];
+      case 'vectorToObjectSpace': return [mkM(a=>[cfRotV3(cfInv(cfArg(a[0])).rot, a[1])])];
     }
-    return [undefined];
+    throw new L.LuaThrow(k+' is not a valid member');
   },
   __mul(args){
     const a=args[0], b=args[1];
@@ -244,11 +275,11 @@ const C3MT={
     const o=args[0], k=String(args[1]);
     const c=o.cl;
     switch (k){
-      case 'r': case 'R': return [c[0]];
-      case 'g': case 'G': return [c[1]];
-      case 'b': case 'B': return [c[2]];
+      case 'r': return [c[0]];
+      case 'g': return [c[1]];
+      case 'b': return [c[2]];
     }
-    return [undefined];
+    throw new L.LuaThrow(k+' is not a valid member');
   },
   __tostring(args){
     const c=args[0].cl;
@@ -290,10 +321,13 @@ const BCMT={
     const o=args[0], k=String(args[1]);
     switch (k){
       case 'Number': case 'number': return [o.bid];
-      case 'Color': case 'color': return [Color3(o.cl[0], o.cl[1], o.cl[2])];
+      case 'Color': return [Color3(o.cl[0], o.cl[1], o.cl[2])];
+      case 'r': return [o.cl[0]];
+      case 'g': return [o.cl[1]];
+      case 'b': return [o.cl[2]];
       case 'Name': case 'name': return [String((window.BrickColorFromId(o.bid)||{}).name||'Medium stone grey')];
     }
-    return [undefined];
+    throw new L.LuaThrow(k+' is not a valid member');
   },
   __tostring(args){
     const o=args[0];
@@ -321,10 +355,9 @@ class Signal{
     const sig=this;
     const conn={ [MT]:{ __index(args){
       const k=String(args[1]);
-      if (k==='disconnect'||k==='Disconnect'){
-        return mkM(()=>{ dropConnection(sig, entry); return []; });
-      }
-      return [undefined];
+      if (k==='disconnect') return [mkM(()=>{ dropConnection(sig, entry); return []; })];
+      if (k==='connected') return [entry.active];
+      throw new L.LuaThrow(k+' is not a valid member');
     }} };
     conn.__sigEntry=entry;
     return conn;
@@ -910,6 +943,7 @@ const InstMT={
         case 'Health': { const c=charOf(inst); return [c? c.health : undefined]; }
         case 'MaxHealth': { const c=charOf(inst); return [c? c.maxHealth : undefined]; }
         case 'WalkSpeed': { const c=charOf(inst); return [c? c.walkSpeed : 16]; }
+        case 'Jump': { const c=charOf(inst); return [!!(c&&(c.scriptJump||(c.humanoid&&c.humanoid.jumping)))]; }
         case 'JumpPower': { const c=charOf(inst); return [c? c.jumpVelocity : 50]; }
         case 'Parent': return [wrap(inst.parent)];
         case 'Died': case 'Running': case 'Jumping': case 'FreeFalling':
@@ -1360,6 +1394,10 @@ const InstMT={
       }
       if (key==='MaxHealth'){ const c=charOf(inst); if (c) c.maxHealth=v; return; }
       if (key==='WalkSpeed'){ const c=charOf(inst); if (c) c.walkSpeed=v; return; }
+      /* Humanoid.Jump (Control): a scripted jump request, consumed by the
+       * humanoid step.  shortcut: WalkX/WalkZ/WalkRotate/TargetPoint are
+       * stored but the port's controller still takes keyboard input only. */
+      if (key==='Jump'){ const c=charOf(inst); if (c&&v) c.scriptJump=true; return; }
       if (key==='JumpPower'){ const c=charOf(inst); if (c) c.jumpVelocity=v; return; }
     }
     if (inst.__fakeTorso){
@@ -1767,7 +1805,83 @@ const InstMT={
     /* default: stash into props (generic state) */
     inst.props[key]=v;
   },
+  /* Object __tostring (FUN_0053b510): an Instance prints its Name */
+  __tostring(args){ return [sName(args[0].__rinst)]; },
 };
+
+/* ------------------------------------------------------------
+ * 2007 member gate (api2007.js, mined from Roblox.exe's reflection
+ * initializers).  Lookup order is member, then child, else the exe's
+ * "%s is not a valid member of %s".  Members the generic paths above do
+ * not cover are implemented here.
+ * ---------------------------------------------------------- */
+const API=window.RBLXapi;
+function playerList(){
+  const pl=state.playersInst||(state.gameInst&&childByName(state.gameInst,'Players'));
+  return pl? pl.children.filter(c=>c.cls==='Player'||c.__player) : [];
+}
+function partsOf(inst){
+  return PART_CLASSES.has(inst.cls)? [inst] : walkAll(inst).filter(it=>PART_CLASSES.has(it.cls));
+}
+const MEMBERS_2007={
+  players:inst=>[mkM(()=>[luaArray(playerList().map(wrap))])],
+  numPlayers:()=>[playerList().length],
+  maxPlayers:inst=>[inst.props.maxPlayers!==undefined? inst.props.maxPlayers : 1],
+  playerFromCharacter:()=>[mkM(a=>{
+    const ch=a[1]&&a[1].__rinst;
+    const p=playerList().find(pl=>ch&&((pl.__charModel||(pl===state.playerInst? state.modelInst : null))===ch));
+    return [p? wrap(p) : undefined];
+  })],
+  breakJoints:inst=>[mkM(()=>{
+    if (window.RBLXdyn&&state.world&&state.world.partLook){
+      for (const it of partsOf(inst)){
+        const look=state.world.partLook.get(it);
+        if (look) window.RBLXdyn.breakJoints(look);
+      }
+    }
+    return [];
+  })],
+  getMass:inst=>[mkM(()=>{
+    const z=inst.props.size||{x:4,y:1.2,z:2};
+    return [Math.max(0.25, z.x*z.y*z.z)];      /* the solver's volume mass */
+  })],
+  /* shortcut: translates the model so its PrimaryPart (else first part)
+   * lands on location; the client's overlap-avoiding lift is not ported */
+  move:inst=>[mkM(a=>{
+    const to=vec3Read(a[1]);
+    const ps=partsOf(inst);
+    const pp=(inst.props.PrimaryPart&&inst.props.PrimaryPart.__rinst)||ps[0];
+    if (!to||!pp||!pp.props.CFrame) return [];
+    const from=pp.props.CFrame.pos;
+    const d={x:to.x-from.x, y:to.y-from.y, z:to.z-from.z};
+    for (const it of ps){
+      const c=it.props.CFrame; if (!c) continue;
+      placePart(it, {pos:{x:c.pos.x+d.x, y:c.pos.y+d.y, z:c.pos.z+d.z}, rot:c.rot.slice()});
+    }
+    return [];
+  })],
+};
+{
+  const rawIndex=InstMT.__index, rawNewindex=InstMT.__newindex;
+  InstMT.__index=function(args){
+    const inst=args[0].__rinst, key=args[1];
+    if (typeof key!=='string') return rawIndex(args);
+    if (API.hasMember(inst.cls, key)){
+      const impl=MEMBERS_2007[key];
+      if (impl) return impl(inst);
+      return rawIndex(args);
+    }
+    const c=childByName(inst, key);
+    if (c) return [wrap(c)];
+    throw new L.LuaThrow(key+' is not a valid member of '+inst.cls);
+  };
+  InstMT.__newindex=function(args){
+    const inst=args[0].__rinst, key=args[1];
+    if (typeof key==='string'&&!API.hasMember(inst.cls, key))
+      throw new L.LuaThrow(key+' is not a valid member of '+inst.cls);
+    return rawNewindex(args);
+  };
+}
 
 /* ================================================================
  * tree + world operations
@@ -2549,11 +2663,11 @@ function wrapSignal(sig){
     __index(args){
       const k=String(args[1]);
       switch (k){
-        case 'connect': case 'Connect':
+        case 'connect':
           return [mkM(a=>[sig.connect(a[1])])];
-        case 'disconnect': case 'Disconnect':
-          return [mkM(()=>{ sig.list.length=0; return []; })];
-        case 'wait': case 'Wait':
+        case 'disconnect':            /* FUN_005bf840 refuses it outright */
+          throw new L.LuaThrow('Event:disconnect() has been deprecated. Use connection object returned by connect()');
+        case 'wait':
           return [()=>L.suspend(wake=>{
             let conn=null;
             conn=sig.connect(hArgs=>{
@@ -2563,7 +2677,7 @@ function wrapSignal(sig){
             }, L.currentIp()||L.sched.interp);
           })];
       }
-      return [undefined];
+      throw new L.LuaThrow(k+' is not a valid member');
     }
   }};
 }
@@ -3080,7 +3194,7 @@ function setCharacter(ch){
    * to character.Motors, so the real Animate script drives the same servo
    * objects the renderer chases. */
   for (const nm of ['Right Shoulder','Left Shoulder','Right Hip','Left Hip','Neck']){
-    const m=mkInst('Motor6D',nm);
+    const m=mkInst('Motor',nm);
     m.__motor=nm;
     m.parent=torso; torso.children.push(m);
   }
@@ -3338,12 +3452,12 @@ function instanceNew(cls, parentW){
 /* constructor tables */
 const INSTANCE_T={ [MT]:{ __index(args){
   const k=String(args[1]);
-  if (k==='new'||k==='New') return [mkM(a=>[instanceNew(String(a[0]), a[1])])];
-  return [undefined];
+  if (k==='new') return [mkM(a=>[instanceNew(String(a[0]), a[1])])];
+  throw new L.LuaThrow(k+' is not a valid member');
 }}};
 const V3T={ [MT]:{ __index(args){
   if (String(args[1])==='new') return [mkM(a=>[V3(ton(a[0]), ton(a[1]), ton(a[2]))])];
-  return [undefined];
+  throw new L.LuaThrow(String(args[1])+' is not a valid member');
 }}};
 /* CFrame.new(pos, lookAt)  the 2007 constructor builds a basis whose
  * LookVector points from pos at lookAt (LookVector = -col3). */
@@ -3386,45 +3500,23 @@ const CFT={ [MT]:{ __index(args){
     if (p) return [CF(p)];
     return [CF({x:0,y:0,z:0})];
   })];
-  return [undefined];
+  if (String(args[1])==='fromEulerAnglesXYZ')
+    return [mkM(a=>[CF({x:0,y:0,z:0}, rotXYZ(ton(a[0]), ton(a[1]), ton(a[2])))])];
+  if (String(args[1])==='fromAxisAngle')
+    return [mkM(a=>[CF({x:0,y:0,z:0}, rotAxis(a[0], ton(a[1])))])];
+  throw new L.LuaThrow(String(args[1])+' is not a valid member');
 }}};
 const C3T={ [MT]:{ __index(args){
   const k=String(args[1]);
   if (k==='new') return [mkM(a=>[Color3(ton(a[0]), ton(a[1]), ton(a[2]))])];
-  if (k==='fromRGB') return [mkM(a=>[Color3(ton(a[0])/255, ton(a[1])/255, ton(a[2])/255)])];
-  return [undefined];
+  throw new L.LuaThrow(k+' is not a valid member');
 }}};
-/* BrickColor preset constructors (BrickColor.Red()/White()/…  the shipped
- * harvester pump script uses them).  The decomp's preset id literals were not
- * recovered, so each maps to the shipped 2007 palette entry of that name
- * (APPROX: chosen by palette name, the era's canonical colors). */
-const BC_PRESETS={
-  red:['bright red','really red'],
-  green:['dark green','bright green'],
-  blue:['bright blue','really blue'],
-  yellow:['bright yellow','cool yellow'],
-  white:['white','institutional white'],
-  black:['black','really black'],
-  gray:['medium stone grey','grey'],
-  grey:['medium stone grey','gray'],
-  brown:['brown','reddish brown'],
-  orange:['br. yellowish orange','bright orange'],
-  pink:['pink','light reddish violet'],
-  purple:['bright reddish violet','bright violet'],
-};
-function bcPreset(name){
-  const wanted=BC_PRESETS[name.toLowerCase()];
-  if (!wanted) return null;
-  for (const nm of wanted){
-    for (const e of paletteEntries()){
-      if (e && e.name.toLowerCase()===nm) return BrickColor(e.id);
-    }
-  }
-  return null;
-}
+/* BrickColor preset constructors: ids written by the exe's static
+ * functions FUN_005bd000..FUN_005bd1c0 */
+const BC_PRESETS={ White:1, Gray:194, DarkGray:199, Black:26, Red:21, Yellow:24, Green:28, Blue:23 };
 const BCT={ [MT]:{ __index(args){
   const k=String(args[1]);
-  if (k==='new') return [mkM(a=>{
+  if (k==='new'||k==='New') return [mkM(a=>{
     /* BrickColor.new(r,g,b) is used by the shipped FireShot script; map it
      * to the nearest palette entry so BrickColor.Color still round-trips. */
     if (a.length>=3 && typeof a[0]==='number' && typeof a[1]==='number' && typeof a[2]==='number'){
@@ -3440,10 +3532,8 @@ const BCT={ [MT]:{ __index(args){
       return [BrickColor(pal.length? pal[Math.floor(Math.random()*pal.length)].id : 2)];
     })];
   }
-  if (BC_PRESETS[k.toLowerCase()]){
-    return [mkM(()=>{ const b=bcPreset(k); return [b||BrickColor(2)]; })];
-  }
-  return [undefined];
+  if (BC_PRESETS[k]) return [mkM(()=>[BrickColor(BC_PRESETS[k])])];
+  throw new L.LuaThrow(k+' is not a valid member');
 }}};
 
 /* ================================================================
@@ -3454,7 +3544,6 @@ function applyBridge(env){
   const G=env.G;
   G.set('game', wrap(state.gameInst));
   G.set('workspace', wrap(state.workspaceInst));
-  G.set('Workspace', wrap(state.workspaceInst));
   G.set('Instance', INSTANCE_T);
   G.set('Vector3', V3T);
   G.set('CFrame', CFT);
@@ -3597,7 +3686,7 @@ function launchPlaceScripts(onUnsupported){
 
 window.RBLXenv={
   state,
-  forPlace, setCharacter, fireStepped, launchPlaceScripts,
+  forPlace, setCharacter, fireStepped, launchPlaceScripts, applyBridge,
   syncFace,
   firePlayerAdded, firePlayerChanged, tickScripts,
   launchScript, instanceNew, spawnFromXml,

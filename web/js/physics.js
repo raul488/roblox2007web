@@ -272,6 +272,13 @@ class Humanoid {
     }
     v.y+=this.gravity*dt;
 
+    if (c.scriptJump){                  /* Humanoid.Jump=true from a script */
+      c.scriptJump=false;
+      if (this.onGround){
+        this.jumping=true; this.jumpTime=0; this.onGround=false;
+        if (c.onJumped) c.onJumped();
+      }
+    }
     if (input.jump && !this.jumpLatch){
       this.jumpLatch=true;
       /* Humanoid.Jumping(true) is the jump-input edge (classic event feeds

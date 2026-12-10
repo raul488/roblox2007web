@@ -6,7 +6,7 @@ const fs=require('fs'), vm=require('vm'), path=require('path'), assert=require('
 global.window={}; global.performance={ now:()=>0 };
 global.DOMParser=require('./domshim.js').DOMParser;
 const js=f=>vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../web/',f),'utf8'),{filename:f});
-for (const f of ['js/brickcolors.js','js/xmlplace.js','js/lua51.wasm.js','js/luavm.js','js/rbxenv.js','places/index.js']) js(f);
+for (const f of ['js/brickcolors.js','js/xmlplace.js','js/lua51.wasm.js','js/luavm.js','js/api2007.js','js/rbxenv.js','places/index.js']) js(f);
 const L=window.RBLXlua, E=window.RBLXenv;
 L.logSink=()=>{};
 

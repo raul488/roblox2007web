@@ -12,7 +12,7 @@ global.window={};
 global.performance={ now:()=>0 };
 window.BrickColorFromId=id=>({id,
   rgb:id===21?[245,205,47]:id===23?[0,0,255]:[255,255,255]});
-for (const f of ['lua51.wasm.js','luavm.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../web/js/',f),'utf8'));
+for (const f of ['lua51.wasm.js','luavm.js','api2007.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../web/js/',f),'utf8'));
 vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../web/js/rbxenv.js'),'utf8'));
 const L=window.RBLXlua, E=window.RBLXenv;
 
@@ -43,7 +43,7 @@ assert.strictEqual(cloneCopy.parent,null);
 /* recursive FindFirstChild reaches a descendant */
 E.forPlace({instances:[]}, null, null, null);
 const findEnv=L.makeEnv({obj:E.wrap(model)});
-assert.deepStrictEqual(run(findEnv,'return obj:FindFirstChild("P", true).Name'), ['P']);
+assert.deepStrictEqual(run(findEnv,'return obj:findFirstChild("P", true).Name'), ['P']);
 
 /* Signal:wait blocks until the next firing */
 const waitInst=E.mkInst('Part','WaitPart');
@@ -71,7 +71,7 @@ assert.ok(added&&added.length===1&&added[0]===childW,'ChildAdded waiter did not 
 
 /* Players.PlayerAdded and the local player's class */
 const gameEnv=L.makeEnv({game:E.wrap(E.state.gameInst)});
-assert.deepStrictEqual(run(gameEnv,'return game.Players.LocalPlayer.ClassName'), ['Player']);
+assert.deepStrictEqual(run(gameEnv,'return game.Players.LocalPlayer.className'), ['Player']);
 const addEnv=L.makeEnv({game:E.wrap(E.state.gameInst)});
 addEnv.G.set('count',0);
 L.run(L.parse('game.Players.PlayerAdded:connect(function(p) count=count+1 end)'), ()=>{});
@@ -193,16 +193,16 @@ assert.strictEqual(netChar2.tagColor,'rgb(0,0,255)');
 E.removeNetPlayer('net2');
 const remoteEnv=L.makeEnv({p:E.wrap(rec.player)});
 assert.deepStrictEqual(
-  run(remoteEnv,'return p.Character:FindFirstChild("Humanoid").Health'),
+  run(remoteEnv,'return p.Character:findFirstChild("Humanoid").Health'),
   [100]
 );
 assert.deepStrictEqual(
-  run(remoteEnv,'return p.Character:FindFirstChild("Humanoid").Parent.Name'),
+  run(remoteEnv,'return p.Character:findFirstChild("Humanoid").Parent.Name'),
   ['Remote']
 );
 netChar.health=40;
 assert.deepStrictEqual(
-  run(remoteEnv,'return p.Character:FindFirstChild("Humanoid").Health'),
+  run(remoteEnv,'return p.Character:findFirstChild("Humanoid").Health'),
   [40]
 );
 const torsoEnv=L.makeEnv({t:E.wrap(rec.torso), v:E.V3(0,200,0)});
@@ -352,5 +352,27 @@ assert.strictEqual(faceCh.faceUrl, 'content/faces/miked-face.png');
 faceCh.applyFace(null);
 assert.strictEqual(faceCh.headDecal.material.map, defaultTex);
 assert.strictEqual(faceCh.faceUrl, null);
+
+/* ---- exact 2007 API (api2007.js, mined from Roblox.exe) ---- */
+{
+  E.forPlace({instances:[]}, null, null, null);
+  const m=E.mkInst('Model','M2'), pt=E.mkInst('Part','Brick');
+  pt.parent=m; m.children.push(pt); pt.props.size={x:2,y:1,z:4};
+  const env=L.makeEnv({obj:E.wrap(m), part:E.wrap(pt)}); E.applyBridge(env);
+  const err=src=>{ let e=null; L.sched.onUnhandled=x=>{ e=x; }; L.run(L.parse(src),()=>{}); L.sched.tick(0); L.sched.onUnhandled=null; return e; };
+  assert.match(err('obj:FindFirstChild("Brick")'), /FindFirstChild is not a valid member of Model/);
+  assert.match(err('obj:Destroy()'), /Destroy is not a valid member of Model/);
+  assert.match(err('return part.Position.X'), /X is not a valid member/);
+  assert.match(err('obj.ChildAdded:disconnect()'), /Event:disconnect\(\) has been deprecated/);
+  assert.match(err('return CFrame.Angles(0,0,0)'), /Angles is not a valid member/);
+  assert.strictEqual(err('return spawn'), null);   /* plain nil global, no error */
+  assert.deepStrictEqual(run(env,'return obj:findFirstChild("Brick").Name, obj.Brick.className, part:getMass()'), ['Brick','Part',8]);
+  assert.deepStrictEqual(run(env,'return tostring(part), tostring(obj)'), ['Brick','M2']);   /* FUN_0053b510 */
+  assert.deepStrictEqual(run(env,'return BrickColor.White().Number, BrickColor.Red().Number, BrickColor.DarkGray().Number'), [1,21,199]);
+  assert.deepStrictEqual(run(env,'local c=CFrame.new(1,2,3) return c:inverse():toWorldSpace(c).p.x, c:toObjectSpace(c).p.magnitude, c:pointToObjectSpace(Vector3.new(1,2,4)).z'), [0,0,1]);
+  assert.deepStrictEqual(run(env,'local r=CFrame.fromEulerAnglesXYZ(0,math.pi/2,0) local v=r:vectorToWorldSpace(Vector3.new(1,0,0)) return math.floor(v.z+0.5)'), [-1]);
+  assert.deepStrictEqual(run(env,'return Vector3.new(0,0,0):lerp(Vector3.new(2,4,6),0.5).y'), [2]);
+  assert.deepStrictEqual(run(env,'local c=obj.ChildAdded:connect(function() end) local a=c.connected c:disconnect() return a, c.connected'), [true,false]);
+}
 
 console.log('ALL RBXENV TESTS PASSED');
