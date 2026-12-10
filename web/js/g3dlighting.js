@@ -122,7 +122,29 @@ function makeStars(rand){
   return { dir, inten };
 }
 
-const api={ setTime, makeStars, LATITUDE };
+/* GL light list for parts (colours as [r,g,b] 0..1):
+ *  FUN_004ecd30: lightArray[0] = GLight::directional(lp.lightDirection,
+ *    lp.lightColor*0.9 (double 0x79edf0), specular+diffuse); ambientTop/
+ *    Bottom = TopAmbientV9/BottomAmbientV9.
+ *  FUN_004eb2f0: GL ambient = (Top+Bottom)/2; with renderer flag +0x71,
+ *    diffuse-only lights from (-0.4,-1,0.1) with Bottom-avg and from (0,1,0)
+ *    with Top-avg, at GL index 2*shadowedLights (0: replaces the sun).
+ *  RenderDevice divides each colour by lightSaturation (Brightness). */
+function buildLights(lp, top, bottom, lightColor, brightness, hemiFill){
+  const Bn=Math.max(0.01,brightness||1), sc=(v,k)=>v.map(x=>x*k);
+  const avg=[0,1,2].map(k=>(top[k]+bottom[k])/2);
+  const d=lp.lightDirection, dl=Math.hypot(d[0],d[1],d[2])||1;
+  const lights=[{ dir:sc(d,1/dl), color:sc(lightColor||lp.lightColor,0.9/Bn), specular:true }];
+  if (hemiFill){
+    let i=0;
+    const Dl=Math.hypot(-0.4,-1,0.1);
+    if (bottom.some((v,k)=>v!==avg[k])) lights[i++]={ dir:[-0.4/Dl,-1/Dl,0.1/Dl], color:sc(bottom.map((v,k)=>v-avg[k]),1/Bn), specular:false };
+    if (top.some((v,k)=>v!==avg[k])) lights[i++]={ dir:[0,1,0], color:sc(top.map((v,k)=>v-avg[k]),1/Bn), specular:false };
+  }
+  return { ambient:sc(avg,1/Bn), lights };
+}
+
+const api={ setTime, makeStars, buildLights, LATITUDE };
 if (typeof window!=='undefined') window.RBLXg3dLighting=api;
 if (typeof module!=='undefined') module.exports=api;
 })();

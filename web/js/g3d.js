@@ -257,8 +257,10 @@ void main(){
     base=mix(base,env,clamp(uReflectivity,0.0,1.0));
   }
   base+=spec;                          /* GL_SEPARATE_SPECULAR_COLOR */
+  /* RenderDevice::setGamma(lightSaturation, 1.0): the display ramp is
+   * min(1, brightness*v) (lights/ambient were uploaded divided by it) */
   if (uBrightness>0.0 && uBrightness!=1.0)
-    base=pow(max(base,vec3(0.0)),vec3(1.0/uBrightness));
+    base=min(max(base,vec3(0.0))*uBrightness,vec3(1.0));
   if (uAlphaTest>0.0 && alpha<uAlphaTest) discard;
   gl_FragColor=vec4(base,alpha);
 }
@@ -993,6 +995,24 @@ class Renderer {
    * GL_LIGHT0 as the sun/moon. */
   _applyLights(scene,camera){
     const d=this.device, s=d.state;
+    const g=scene.userData&&scene.userData.g3dLights;
+    if (g){
+      /* explicit fixed-function light list built by world.js from the
+       * exe's light setup (FUN_004ecd30 / FUN_004eb2f0) */
+      d.setTopAmbient([0,0,0]); d.setBottomAmbient([0,0,0]);
+      d.setAmbient(g.ambient);
+      d.setBrightness(this.brightness!=null?this.brightness:1);
+      for (let i=0;i<8;i++){
+        const L=g.lights[i];
+        if (!L){ d.disableLight(i); continue; }
+        /* FUN_00474e00: diffuse/specular = colour when their flag is set */
+        d.setLight(i,{enabled:true,pos:[L.dir[0],L.dir[1],L.dir[2],0],
+          diffuse:L.diffuse===false?[0,0,0]:L.color.slice(),
+          specular:L.specular?L.color.slice():[0,0,0], atten:[1,0,0]});
+      }
+      s.cameraPos=[camera.position.x,camera.position.y,camera.position.z];
+      this._eyeDir(camera); return;
+    }
     let hemi=null,dir=null,amb=null;
     scene.traverse(o=>{
       if (o.isHemisphereLight&&!hemi) hemi=o;
@@ -1031,10 +1051,13 @@ class Renderer {
      * fixed-function specular uses the constant eye-space (0,0,1) view
      * direction.  The view matrix's third column is that direction in
      * world space. */
+    this._eyeDir(camera);
+  }
+  _eyeDir(camera){
     const ve=camera.matrixWorldInverse.elements;
     const ex=ve[2],ey=ve[6],ez=ve[10];
     const el=Math.hypot(ex,ey,ez)||1;
-    s.eyeDir=[ex/el,ey/el,ez/el];
+    this.device.state.eyeDir=[ex/el,ey/el,ez/el];
   }
 
   _collect(scene,camera){

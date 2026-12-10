@@ -27,3 +27,18 @@ for (let i=0;i<3000;i++){
   assert.ok(Math.abs(Math.hypot(st.dir[i*3],st.dir[i*3+1],st.dir[i*3+2])-1)<1e-5);
 }
 console.log('ALL G3D LIGHTING TESTS PASSED');
+/* exe light list (FUN_004ecd30 / FUN_004eb2f0) */
+{
+  const top=[0.8,0.8,0.8], bot=[0.4,0.5,0.4];
+  const g=L.buildLights(noon, top, bot, null, 1, false);
+  assert.ok(near(g.ambient,[0.6,0.65,0.6]), 'ambient = (Top+Bottom)/2');
+  assert.strictEqual(g.lights.length,1);
+  assert.ok(near(g.lights[0].color,[.675,.675,.675]) && g.lights[0].specular, 'sun = lightColor*0.9');
+  const spot=L.buildLights(noon, top, bot, [1,0,0], 2, false);
+  assert.ok(near(spot.lights[0].color,[.45,0,0]) && near(spot.ambient,[.3,.325,.3]), 'SpotLightV9 + /Brightness');
+  const h=L.buildLights(noon, top, bot, null, 1, true);
+  assert.strictEqual(h.lights.length,2);
+  assert.ok(near(h.lights[0].color,[-.2,-.15,-.2]) && !h.lights[0].specular, 'bottom fill replaces GL_LIGHT0');
+  assert.ok(near(h.lights[1].dir,[0,1,0]) && near(h.lights[1].color,[.2,.15,.2]));
+}
+console.log('ALL G3D LIGHT LIST TESTS PASSED');

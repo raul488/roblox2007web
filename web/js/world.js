@@ -378,6 +378,10 @@ function skyFaceCanvas(img, rot){
   return c;
 }
 
+/* FUN_004eb2f0 renderer flag +0x71 (hemisphere fill lights).
+ * shortcut: its writer is a block copy not yet traced; off keeps the sun in
+ * GL_LIGHT0. Trace the renderer settings ctor to settle it. */
+const HEMI_FILL=false;
 /* Sky::renderLensFlare (G3D 6.09) flare table */
 const FLARE_POS=[.5,.5,-.25,-.75,.45,.6,-.5,-.1,.55,-1.5,-2,1];
 const FLARE_SIZE=[.12,.05,.02,.02,.02,.02,.01,.01,.01,.01,.01,.05];
@@ -656,26 +660,36 @@ class WorldBuilder {
   setCelestialTime(hrs){
     if (!this.lighting) return;
     this.lighting.hrs=hrs;
+    this.lighting.spotLive=false;      /* setTime rewrites lightColor */
     /* LightingParameters::setTime (FUN_007379d0), G3D 6.09 */
-    const lp=window.RBLXg3dLighting? window.RBLXg3dLighting.setTime(hrs*3600) : null;
-    this.lp=lp;
-    if (this._dir && lp){
-      const d=lp.lightDirection;
-      this._dir.position.set(d[0],d[1],d[2]);
-      /* shortcut: sun 0.30 / moon 0.10 intensity is the old APPROX; the exe's
-       * light colour comes from FUN_004ecd30 (not yet decoded) */
-      this._dir.intensity=lp.source==='sun'? 0.30 : 0.10;
-    }
-    if (lp && this.skyMesh){
+    this.lp=window.RBLXg3dLighting? window.RBLXg3dLighting.setTime(hrs*3600) : null;
+    this._refreshSky();
+    this._buildLights();
+  }
+  _refreshSky(){
+    const lp=this.lp;
+    if (!lp) return;
+    if (this.skyMesh){
       /* Sky::render: setColor(skyAmbient * brightScale), brightScale =
        * 1/lightSaturation (RenderDevice.cpp:504; Lighting.Brightness) */
       const bs=1/Math.max(0.01,this.lighting.brightness||1), k=lp.skyAmbient;
       this.skyMesh.material.color.setRGB(k[0]*bs,k[1]*bs,k[2]*bs);
     }
-    if (lp && this.celestial) this._starColors(lp);
+    if (this.celestial) this._starColors(lp);
   }
-  applyLighting(L){
+  /* exe light setup: RBLXg3dLighting.buildLights (FUN_004ecd30/FUN_004eb2f0) */
+  _buildLights(){
+    const lp=this.lp, L=this.lighting;
+    if (!lp || !L || !window.RBLXg3dLighting) return;
+    const c=x=>[x.r,x.g,x.b];
+    this.scene.userData=this.scene.userData||{};
+    this.scene.userData.g3dLights=window.RBLXg3dLighting.buildLights(lp, c(L.top), c(L.bottom),
+      (L.spotLive&&L.spot)? c(L.spot) : null, L.brightness, HEMI_FILL);
+  }
+
+  applyLighting(L, key){
     const p=L&&L.props;
+    const prev=this.lighting;
     /* decomp (Roblox.exe.c): RBX::Lighting registers Color3 props
      * (TopAmbientV9/BottomAmbientV9/SpotLightV9/ClearColor, packed
      * AARRGGBB) + the TimeOfDay string + Brightness float
@@ -690,10 +704,12 @@ class WorldBuilder {
     const clear=(p&&p.ClearColor!=null)? v9(p.ClearColor.raw!=null?p.ClearColor.raw:p.ClearColor) : null;
     if (clear) this.scene.background=clear;
     else this.scene.background=new THREE.Color(0x6a94b4);
-    const T=(p&&p.TopAmbientV9!=null)? v9(p.TopAmbientV9.raw!=null?p.TopAmbientV9.raw:p.TopAmbientV9) : {r:1,g:1,b:1};
+    /* RBX::Lighting ctor defaults (FUN_00599560): Top (209,208,217),
+     * Bottom (122,134,120), SpotLight (152,137,102) */
+    const T=(p&&p.TopAmbientV9!=null)? v9(p.TopAmbientV9.raw!=null?p.TopAmbientV9.raw:p.TopAmbientV9) : new THREE.Color(209/255,208/255,217/255);
     const B=(p&&p.BottomAmbientV9!=null)? v9(p.BottomAmbientV9.raw!=null?p.BottomAmbientV9.raw:p.BottomAmbientV9)
-                                  : {r:0.25,g:0.3,b:0.35};
-    const spot=(p&&p.SpotLightV9!=null)? v9(p.SpotLightV9.raw!=null?p.SpotLightV9.raw:p.SpotLightV9) : null;
+                                  : new THREE.Color(122/255,134/255,120/255);
+    const spot=(p&&p.SpotLightV9!=null)? v9(p.SpotLightV9.raw!=null?p.SpotLightV9.raw:p.SpotLightV9) : new THREE.Color(152/255,137/255,102/255);
     const bright=Math.max(0, (p&&Number(p.Brightness))||1);
     const raw={
       clear:(p&&p.ClearColor!=null)?(p.ClearColor.raw!=null?p.ClearColor.raw:p.ClearColor):null,
@@ -705,34 +721,24 @@ class WorldBuilder {
                     brightness:bright,
                     tod:(p && p.TimeOfDay)||'14:00:00',
                     celestial:(p && p.CelestialBodiesShown)!==false };
-    /* TimeOfDay drives the sun sweep (classic sky loop: 06:00 sunrise →
-     * 12:00 zenith → 18:00 sunset); parse "HH:MM[:SS]" */
+    /* SpotLightV9 is LightingParameters.lightColor (Lighting+0x114); a
+     * TimeOfDay write runs setTime, which rewrites it from G3D's spline.
+     * Files list properties alphabetically (SpotLightV9 before TimeOfDay),
+     * so a loaded place uses the spline; only a later script write wins. */
+    const prevLive=prev&&prev.spotLive;
+    this.lighting.spotLive= key==='SpotLightV9' ? true : (key==='TimeOfDay'||!key) ? false : !!prevLive;
     const hms=String(this.lighting.tod).split(':').map(v=>parseFloat(v)||0);
     const hrs=(hms[0]||0)+(hms[1]||0)/60+(hms[2]||0)/3600;
-    const a=(hrs-6)/12*Math.PI;                  // sun's arc angle
-    const up= hrs>=6 && hrs<18;
-    const dim= up? 1 : 0.45;                     // night: pull ambient down
-    if (this._hemi) this.scene.remove(this._hemi);
-    this._hemi=new THREE.HemisphereLight(new THREE.Color(T.r,T.g,T.b).multiplyScalar(dim===1?1:0.55),
-                                         new THREE.Color(B.r,B.g,B.b), 1.12);
-    this.scene.add(this._hemi);
+    if (this._hemi){ this.scene.remove(this._hemi); this._hemi=null; }
+    if (this._dir){ this.scene.remove(this._dir); this._dir=null; }
     this.scene.userData=this.scene.userData||{};
     this.scene.userData.lightingBrightness=Math.max(0.01, bright);
-    /* the sun light = GL_LIGHT0: diffuse from SpotLightV9 (the era's
-     * "spot light" IS the sun); G3D leaves the GL light specular at the
-     * fixed-function default white, so material specular 0.2 gives every
-     * part its plastic sheen. */
-    if (this._dir) this.scene.remove(this._dir);
-    const spotCol=spot? new THREE.Color(spot.r,spot.g,spot.b) : new THREE.Color(0xffffff);
-    this._dir=new THREE.DirectionalLight(spotCol, (up? 0.30 : 0.10));
-    if (up){
-      // sun arcs east → west; z offset keeps faces shaded like the client
-      this._dir.position.set(Math.cos(a)*1.0, Math.max(0.25,Math.sin(a))*1.8, -0.42);
-    } else {
-      this._dir.position.set(-0.55, 1.8, -0.42);
-    }
-    this.scene.add(this._dir);
-    this.setCelestialTime(hrs);   // update dir light from the real body pos
+    if (!key || key==='TimeOfDay' || !this.lp){
+      const live=this.lighting.spotLive;
+      this.setCelestialTime(hrs);
+      this.lighting.spotLive=live;
+    } else { this.lighting.hrs=hrs; this._refreshSky(); }
+    this._buildLights();
     /* two-sided lighting (GL_LIGHT_MODEL_TWO_SIDE, FUN_00473690): brick
      * faces light from either side  DoubleSide on the shared materials */
     this._twoSidedBricks();
@@ -746,13 +752,13 @@ class WorldBuilder {
     }
   }
   /* live Lighting property writes (rbxenv) re-apply the whole model */
-  applyLightingProps(props){
+  applyLightingProps(props, key){
     const cur=this.lighting||{};
     this.applyLighting({ props:Object.assign({
       ClearColor: cur.raw&&cur.raw.clear, TopAmbientV9: cur.raw&&cur.raw.top,
       BottomAmbientV9: cur.raw&&cur.raw.bottom, SpotLightV9: cur.raw&&cur.raw.spot,
       TimeOfDay: cur.tod, CelestialBodiesShown: cur.celestial, Brightness: cur.brightness,
-    }, props) });
+    }, props) }, key);
   }
 
   /* ---------- ControllerFlags (decomp FUN_005350f0/FUN_00534fd0) ----------
@@ -1986,15 +1992,9 @@ class WorldBuilder {
     return n;
   }
 
-  /* "AndYetItMoves" day-cycle port: Lighting:SetMinutesAfterMidnight()
-   * modulated ambient sun tint over a 1440-minute loop, and the celestial
-   * bodies + lights ride the same hours (classic sun/moon sweep) */
+  /* Lighting:SetMinutesAfterMidnight -> LightingParameters::setTime
+   * (FUN_00599560 calls FUN_007379d0) */
   applyTimeOfDay(minutes){
-    if (!this._hemi) return;
-    const f=(Math.sin((minutes/1440)*Math.PI*2 - Math.PI*0.5)+1)/2;   // 0..1
-    const day=new THREE.Color(0xffffff), night=new THREE.Color(0x4a5a7a);
-    this._hemi.color.copy(night).lerp(day, 0.25+0.75*f);
-    this._hemi.intensity=(0.85+0.45*f)*0.95;
     this.setCelestialTime(minutes/60);
   }
 

@@ -1471,7 +1471,7 @@ const InstMT={
           const mins=parseTimeOfDay(v);
           if (mins!=null) state.dayMinutes=mins;
         }
-        if (state.world&&state.world.applyLightingProps) state.world.applyLightingProps(inst.props);
+        if (state.world&&state.world.applyLightingProps) state.world.applyLightingProps(inst.props, key);
         return;
       }
     }
