@@ -151,6 +151,7 @@ uniform vec3 uBottomAmbient;
 uniform vec3 uEyeDir;
 uniform vec3 uCameraPos;
 uniform bool uEnvReflect;
+uniform float uPointSize;
 uniform float uLightOn[8];
 uniform vec4 uLightPos[8];
 uniform vec3 uLightDiffuse[8];
@@ -207,6 +208,7 @@ void main(){
     vLitBack=base; vSpecBack=vSpec;
   }
   vUv=(uUvTransform*vec3(aUv,1.0)).xy;
+  gl_PointSize=uPointSize;
   gl_Position=uProjection*uView*wp;
 }
 `;
@@ -221,6 +223,7 @@ uniform bool uTwoSided;
 uniform bool uUseMap;
 uniform bool uUseAlphaMap;
 uniform bool uUseEnv;
+uniform bool uEnvReflect;
 uniform int uTexEnv;
 uniform float uAlphaTest;
 uniform float uBrightness;
@@ -246,7 +249,13 @@ void main(){
   else base=lit*texel.rgb;
   float alpha=vAlpha*texel.a;
   if (uUseAlphaMap) alpha*=texture2D(uAlphaMap,vUv).g;
-  if (uUseEnv) base=mix(base,textureCube(uEnvMap,normalize(vEnv)).rgb,clamp(uReflectivity,0.0,1.0));
+  if (uUseEnv){
+    /* Sky::render draws the box with setColor(skyAmbient*brightScale) under
+     * GL_MODULATE, so the background cube is tinted by the vertex colour. */
+    vec3 env=textureCube(uEnvMap,normalize(vEnv)).rgb;
+    if (!uEnvReflect) env*=lit;
+    base=mix(base,env,clamp(uReflectivity,0.0,1.0));
+  }
   base+=spec;                          /* GL_SEPARATE_SPECULAR_COLOR */
   if (uBrightness>0.0 && uBrightness!=1.0)
     base=pow(max(base,vec3(0.0)),vec3(1.0/uBrightness));
@@ -654,7 +663,7 @@ class Device {
       'uLit','uTwoSided','uUseMap','uUseAlphaMap','uUseEnv','uTexEnv','uOpacity',
       'uAlphaTest','uBrightness','uColor','uEmissive','uSpecular','uShininess',
       'uAmbient','uTopAmbient','uBottomAmbient','uCameraPos','uEyeDir',
-      'uReflectivity','uEnvReflect','uMap','uAlphaMap','uEnvMap'];
+      'uReflectivity','uEnvReflect','uPointSize','uMap','uAlphaMap','uEnvMap'];
     for (const n of scalars) u[n]=gl.getUniformLocation(prog,n);
     u.lightOn=[],u.lightPos=[],u.lightDiffuse=[],u.lightSpecular=[],u.lightAtten=[];
     for (let i=0;i<8;i++){
@@ -675,6 +684,7 @@ class Device {
   _setUniforms(p,geo,model,normal){
     const gl=this.gl, u=p.u, s=this.state;
     const U=(loc,fn,...a)=>{ if (loc!=null) gl[fn](loc,...a); };
+    U(u.uPointSize,'uniform1f',1);
     if (p.frame!==this._frame){
       if (s.projection) U(u.uProjection,'uniformMatrix4fv',false,s.projection);
       if (s.view) U(u.uView,'uniformMatrix4fv',false,s.view);
@@ -895,6 +905,21 @@ class Device {
       gl.bindBuffer(GLX.ELEMENT_ARRAY_BUFFER,rec.idx.buf);
       gl.drawElements(GLX.LINES,rec.idx.count,rec.idx.type,0);
     } else gl.drawArrays(GLX.LINES,0,rec.pos.count);
+    this.stats.draws++;
+  }
+  /* glPointSize + GL_POINTS (Sky::drawMoonAndStars); size in pixels */
+  drawPoints(geo,model,normal,size){
+    if (!geo) return;
+    const gl=this.gl, p=this._program(false,false);
+    if (!p) return;
+    const rec=this._buffers(geo);
+    if (!rec.pos) return;
+    gl.useProgram(p.prog);
+    this._setUniforms(p,geo,model,normal||IDENT3);
+    if (p.u.uPointSize) gl.uniform1f(p.u.uPointSize,size);
+    this._bindAttributes(p,geo,rec);
+    this._bindTextures(p);
+    gl.drawArrays(GLX.POINTS,0,rec.pos.count);
     this.stats.draws++;
   }
 }
@@ -1141,6 +1166,24 @@ class Renderer {
     d.drawLines(obj.geometry,obj.matrixWorld,this._normal);
   }
 
+  /* star points: unlit, vertex colours, additive (SRC_ALPHA, ONE) */
+  _drawPoints(obj){
+    const mat=obj.material;
+    if (!mat) return;
+    const d=this.device;
+    d.setLit(false); d.setTwoSided(false);
+    d.setColor([1,1,1],1);
+    d.setSpecular([0,0,0]); d.setEmissive([0,0,0]); d.setShininess(1);
+    d.setTexture(null); d.setAlphaMap(null); d.setEnvMap(null); d.setEnvReflect(false);
+    d.setBlend(BLEND.SRC_ALPHA,BLEND.ONE,BLEND_EQ.ADD);
+    d.setDepthTest(mat.depthTest===false?DEPTH.OFF:DEPTH.LEQUAL);
+    d.setDepthWrite(false);
+    d.setCull(CULL.NONE); d.setPolygonOffset(0);
+    d.setVertexColor(true);
+    this._normal.getNormalMatrix(obj.matrixWorld);
+    d.drawPoints(obj.geometry,obj.matrixWorld,this._normal,(mat.size||1)*(this.pixelRatio||1));
+  }
+
   render(scene,camera){
     if (!scene||!camera) return;
     const gl=this.gl, d=this.device;
@@ -1181,7 +1224,9 @@ class Renderer {
         transparent.push({o,kind:'sprite',order:o.renderOrder||0,
           depthTest:o.material&&o.material.depthTest!==false,
           dist:camPos.distanceToSquared(this._tmpV)});
-      } else if (o.isLine||o.isPoints){
+      } else if (o.isPoints){
+        opaque.push({o,kind:'points',order:o.renderOrder||0,dist:0});
+      } else if (o.isLine){
         opaque.push({o,kind:'line',order:o.renderOrder||0,dist:0});
       }
     }
@@ -1196,6 +1241,7 @@ class Renderer {
     });
     for (const it of opaque){
       if (it.kind==='line') this._drawLine(it.o);
+      else if (it.kind==='points') this._drawPoints(it.o);
       else this._drawMesh(it.o,it.mat,it.geo,it.group);
     }
     for (const it of transparent){

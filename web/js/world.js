@@ -378,24 +378,11 @@ function skyFaceCanvas(img, rot){
   return c;
 }
 
-/* Soft radial mask for the lens-flare billboard.  The shipped
- * lensflare.jpg is a solid white circle with a hard rim; used directly it
- * paints a visible ring over the sky.  This grayscale mask (white centre
- * to black rim) fades the rim out under additive blending. */
-function radialFadeTexture(inner, outer){
-  const c=document.createElement('canvas'); c.width=c.height=128;
-  const g=c.getContext('2d');
-  const grd=g.createRadialGradient(64,64,0,64,64,64);
-  grd.addColorStop(0,'#ffffff');
-  grd.addColorStop(inner==null?0.30:inner,'#ffffff');
-  grd.addColorStop(outer==null?0.50:outer,'#000000');
-  grd.addColorStop(1,'#000000');
-  g.fillStyle=grd; g.fillRect(0,0,128,128);
-  const t=new THREE.CanvasTexture(c);
-  t.needsUpdate=true;
-  return t;
-}
-
+/* Sky::renderLensFlare (G3D 6.09) flare table */
+const FLARE_POS=[.5,.5,-.25,-.75,.45,.6,-.5,-.1,.55,-1.5,-2,1];
+const FLARE_SIZE=[.12,.05,.02,.02,.02,.02,.01,.01,.01,.01,.01,.05];
+const FLARE_COL=(()=>{ const c=(r,g,b)=>[r/255,g/255,b/255], a=x=>[((x>>16)&255)/2550,((x>>8)&255)/2550,(x&255)/2550];
+  return [c(6,4,0),c(6,4,0),c(0,12,0),c(0,12,0),c(0,12,0),c(0,12,0),c(10,0,0),c(0,12,0),c(10,0,0),a(0x192125),a(0x1F2B1D),a(0x1F2B1D)]; })();
 /* ControllerType enum (decomp FUN_0058fc90): 0 None, 1 KeyboardRight,
  * 2 KeyboardLeft, 3 Joypad1, 4 Joypad2, 5 Chase, 6 Flee, 7 Player.
  * FUN_005b8060 maps those to the client's colour constants:
@@ -663,38 +650,29 @@ class WorldBuilder {
   }
 
   /* ---------- lighting / sky ---------- */
-  /* Classic celestial loop (G3D::Sky + Lighting): the sun arcs from the
-   * east horizon (+X) through the zenith to the west, the moon rides the
-   * antipode. Full 24h loop (angle 0 = 06:00 sunrise, π/2 = 12:00 zenith,
-   * π = 18:00 sunset, 3π/2 = midnight nadir). Directional light aims from
-   * the actual body  sun by day, faint moon by night. */
+  /* TimeOfDay -> G3D 6.09 LightingParameters (web/js/g3dlighting.js): the
+   * directional light follows lightDirection (true sun, or true moon once
+   * the sun is below y=-0.3); the sky box is tinted by skyAmbient. */
   setCelestialTime(hrs){
     if (!this.lighting) return;
     this.lighting.hrs=hrs;
-    const a=(hrs-6)/24*Math.PI*2;                 // full day loop
-    const sunAlt=Math.sin(a);                     // -1 nadir .. 1 zenith
-    const up=sunAlt>0;                            // sun above horizon
-    if (this._dir){
-      // light comes from the body that is up: sun in day, moon at night.
-      // Brightness is the G3D display gamma, not a light multiplier.
-      const y=up? Math.max(0.35,sunAlt) : Math.max(0.35,-sunAlt);
-      const x=up? Math.cos(a) : -Math.cos(a);
-      this._dir.position.set(x*2.2, y*2.2, 0.12);
-      this._dir.intensity= (up? 0.30 : 0.10);
+    /* LightingParameters::setTime (FUN_007379d0), G3D 6.09 */
+    const lp=window.RBLXg3dLighting? window.RBLXg3dLighting.setTime(hrs*3600) : null;
+    this.lp=lp;
+    if (this._dir && lp){
+      const d=lp.lightDirection;
+      this._dir.position.set(d[0],d[1],d[2]);
+      /* shortcut: sun 0.30 / moon 0.10 intensity is the old APPROX; the exe's
+       * light colour comes from FUN_004ecd30 (not yet decoded) */
+      this._dir.intensity=lp.source==='sun'? 0.30 : 0.10;
     }
-    if (!this.celestial) return;
-    const show=this.lighting.celestial!==false;   /* CelestialBodiesShown */
-    const R=this.CELEST_R;
-    const sx=Math.cos(a)*R, sy=sunAlt*R;
-    const fade=v=>Math.max(0,Math.min(1,(v+0.08)/0.20));
-    const sunO=fade(sunAlt), moonO=fade(-sunAlt);
-    for (const q of this.celestial.children){
-      const u=q.userData;
-      q.visible=show && u.op!==0 && (u.moon? moonO>0 : sunO>0);
-      if (u.moon){ q.position.set(-sx,-sy,0); q.material.opacity=moonO*u.op; }
-      else { q.position.set(sx,sy,0); q.material.opacity=sunO*u.op; }
+    if (lp && this.skyMesh){
+      /* Sky::render: setColor(skyAmbient * brightScale), brightScale =
+       * 1/lightSaturation (RenderDevice.cpp:504; Lighting.Brightness) */
+      const bs=1/Math.max(0.01,this.lighting.brightness||1), k=lp.skyAmbient;
+      this.skyMesh.material.color.setRGB(k[0]*bs,k[1]*bs,k[2]*bs);
     }
-    this.celestial.visible=show;
+    if (lp && this.celestial) this._starColors(lp);
   }
   applyLighting(L){
     const p=L&&L.props;
@@ -987,48 +965,131 @@ class WorldBuilder {
     return cube;
   }
 
-  /* ---------- celestial bodies (the shipped content/sky pack) ---------- */
-  /* G3D::Sky loaded 5 textures as twin loaders (decomp 776560-776780):
-   * sun @0xA plain loader, moon @0xB + moon-alpha mask loader, lensflare
-   * @0xC, sun-rays @0xD  all under content/sky/. Rendered billboarded
-   * inside the skybox radius, occluded by parts (depthTest), no depth
-   * writes. Sizes are APPROX (the DLL's vertex transform constants are
-   * beneath them (the DLL's vertex transform constants are unrecovered;
-   * textures are the client's own files). */
+  /* ---------- celestial bodies: G3D 6.09 Sky (GLG3Dcpp/Sky.cpp) ---------- */
+  /* Sky::render draws everything at infinity around the camera; the port
+   * puts the bodies on a sphere of radius CELEST_R that rides the camera.
+   * drawCelestialSphere(C,X,Y,r): quad C+(+-X+-Y)*r with X=norm(L x Z),
+   * Y=L x X, uv (0,0) at C+(X+Y)r. */
   _buildCelestial(){
     if (this.celestial) return;
-    const mk=(url, size, opts)=>{
-      const m=new THREE.MeshBasicMaterial({
-        map: mkTex(url), transparent:true, depthWrite:false, depthTest:true,
-        blending: opts&&opts.additive? THREE.AdditiveBlending : THREE.NormalBlending,
-        side: THREE.DoubleSide });
-      if (opts&&opts.alphaTexture){ m.alphaMap=opts.alphaTexture; m.alphaMap.needsUpdate=true; }
-      else if (opts&&opts.alphaMap){ m.alphaMap=mkTex(opts.alphaMap); m.alphaMap.needsUpdate=true; }
-      m.opacity=0;
-      const q=new THREE.Mesh(new THREE.PlaneGeometry(size,size), m);
-      q.userData={ moon: !!opts.moon, op: opts&&opts.op!=null? opts.op : 1 };
-      q.renderOrder=-5;                       // above skybox, below parts
-      q.frustumCulled=false;
+    this.celestial=new THREE.Group();
+    this.CELEST_R=1300;                       // inside the 4000 skybox
+    const quad=(url, opts)=>{
+      const m=new THREE.MeshBasicMaterial({ map: url? mkTex(url) : null, transparent:true,
+        depthWrite:false, depthTest:opts.depthTest!==false, side:THREE.DoubleSide,
+        blending: opts.additive? THREE.AdditiveBlending : THREE.NormalBlending });
+      if (opts.alphaMap){ m.alphaMap=mkTex(opts.alphaMap); m.alphaMap.needsUpdate=true; }
+      if (opts.alphaTest) m.alphaTest=opts.alphaTest;
+      const q=new THREE.Mesh(new THREE.PlaneGeometry(2,2), m);
+      q.matrixAutoUpdate=false; q.frustumCulled=false; q.visible=false;
+      q.renderOrder=opts.order;
       this.celestial.add(q);
       return q;
     };
-    this.celestial=new THREE.Group();
-    this.CELEST_R=1300;                       // inside the 4000 skybox
-    mk('content/sky/sun.jpg',        120, { additive:true });          // glow disc
-    mk('content/sky/sun-rays.jpg',   300, { additive:true });          // ray star
-    mk('content/sky/moon.jpg',       110, { moon:true, alphaMap:'content/sky/moon-alpha.jpg' });
-    /* the shipped lensflare is a hard white disc; the radial mask and low
-     * opacity keep it from reading as a sky outline (flare is APPROX) */
-    mk('content/sky/lensflare.jpg',  220, { additive:true, op:0.07,
-      alphaTexture:radialFadeTexture(0.30,0.50) });
+    /* drawMoonAndStars: moon alpha-tested >= 0.05, SRC_ALPHA/1-SRC_ALPHA */
+    this._moonQ=quad('content/sky/moon.jpg', { alphaMap:'content/sky/moon-alpha.jpg', alphaTest:0.05, order:-7 });
+    /* drawSun: ONE/ONE */
+    this._sunQ=quad('content/sky/sun.jpg', { additive:true, order:-6 });
+    /* renderLensFlare runs after the scene with depth test off */
+    this._raysQ=quad('content/sky/sun-rays.jpg', { additive:true, depthTest:false, order:1000 });
+    this._flareSunQ=quad('content/sky/sun.jpg', { additive:true, depthTest:false, order:1001 });
+    this._flareQ=[];
+    for (let i=0;i<12;i++) this._flareQ.push(quad('content/sky/lensflare.jpg', { additive:true, depthTest:false, order:1002 }));
+    /* Sky ctor without real.str: 3000 random stars (FUN_00736590) */
+    this._stars=window.RBLXg3dLighting? window.RBLXg3dLighting.makeStars() : null;
+    this._starPts=[];
     this.scene.add(this.celestial);
   }
 
-  /* per-render: bodies ride the camera (sky-positioned) and billboard */
+  /* stars: glPointSize(intensity*s), colour intensity*k, k=(3.001-|skyAmbient|^2)*brightScale.
+   * GL 1.x rounds aliased point sizes to whole pixels (min 1), so stars are
+   * bucketed by rounded size. */
+  _starColors(lp){
+    if (!this._stars) return;
+    for (const o of this._starPts){ this.celestial.remove(o); o.geometry.dispose(); }
+    this._starPts=[];
+    const sa=lp.skyAmbient, s=3.001-(sa[0]*sa[0]+sa[1]*sa[1]+sa[2]*sa[2]);
+    const k=s/Math.max(0.01,this.lighting.brightness||1);
+    const R=this.CELEST_R, {dir,inten}=this._stars, buckets=new Map();
+    for (let i=0;i<inten.length;i++){
+      const sz=Math.max(1,Math.round(inten[i]*s));
+      let b=buckets.get(sz); if (!b) buckets.set(sz,b={p:[],c:[]});
+      const c=Math.min(1,inten[i]*k);
+      b.p.push(dir[i*3]*R,dir[i*3+1]*R,dir[i*3+2]*R); b.c.push(c,c,c,1);
+    }
+    const f=lp.trueStarFrame, m=new THREE.Matrix4().set(
+      f[0][0],f[0][1],f[0][2],0, f[1][0],f[1][1],f[1][2],0, f[2][0],f[2][1],f[2][2],0, 0,0,0,1);
+    for (const [sz,b] of buckets){
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.Float32BufferAttribute(b.p,3));
+      g.setAttribute('color',new THREE.Float32BufferAttribute(b.c,4));
+      const o=new THREE.Points(g,new THREE.PointsMaterial({ size:sz, vertexColors:true, depthWrite:false }));
+      o.matrixAutoUpdate=false; o.matrix.copy(m); o.frustumCulled=false; o.renderOrder=-8;
+      this.celestial.add(o); this._starPts.push(o);
+    }
+  }
+
+  /* per-render: Sky::drawMoonAndStars / drawSun / renderLensFlare */
   billboardCelestial(camera){
-    if (this.celestial) this.celestial.position.copy(camera.position);
-    for (const q of (this.celestial? this.celestial.children : [])){
-      q.quaternion.copy(camera.quaternion);
+    const lp=this.lp;
+    if (!this.celestial || !lp) return;
+    this.celestial.position.copy(camera.position);
+    const show=this.lighting.celestial!==false;   /* CelestialBodiesShown */
+    this.celestial.visible=show;
+    if (!show) return;
+    const R=this.CELEST_R;
+    const place=(q, C, L, r, col, a)=>{
+      const X=new THREE.Vector3(L[1]*1-L[2]*0, L[2]*0-L[0]*1, 0); /* L x Z */
+      X.normalize();
+      const Y=new THREE.Vector3(L[1]*X.z-L[2]*X.y, L[2]*X.x-L[0]*X.z, L[0]*X.y-L[1]*X.x);
+      /* uv: G3D t=0 is the image top row; three's v=0 is the bottom */
+      q.matrix.makeBasis(X.clone().multiplyScalar(-r*R), Y.multiplyScalar(r*R),
+                         new THREE.Vector3(L[0],L[1],L[2]));
+      q.matrix.setPosition(C[0]*R,C[1]*R,C[2]*R);
+      q.material.color.setRGB(col[0],col[1],col[2]);
+      q.material.opacity=a==null?1:a;
+      q.visible=true;
+    };
+    const sun=lp.physicallyCorrect? lp.trueSunPosition : lp.sunPosition;
+    const moon=lp.physicallyCorrect? lp.trueMoonPosition : lp.moonPosition;
+    for (const o of this._starPts) o.visible=lp.moonPosition[1]>-0.3;
+    place(this._moonQ, moon, moon, .06, [1,1,1], Math.min(1,Math.max(0,moon[1]*4)));
+    let sc=.8;
+    if (sun[1]<0) sc*=Math.max(0,(sun[1]+0.1)*10);
+    place(this._sunQ, sun, sun, 0.12, [sc,sc,sc]);
+    this._lensFlare(camera, sun, place);
+  }
+
+  _lensFlare(camera, sun, place){
+    const hide=()=>{ this._raysQ.visible=this._flareSunQ.visible=false; for (const q of this._flareQ) q.visible=false; };
+    if (sun[1]<-.1){ hide(); return; }
+    const look=new THREE.Vector3(); camera.getWorldDirection(look);
+    if (sun[0]*look.x+sun[1]*look.y+sun[2]*look.z<=0){ hide(); return; }
+    /* 3x3 depth samples 15 px apart around the projected sun; a sample is
+     * visible when nothing was drawn there (depth >= .99999). WebGL 1 cannot
+     * read depth, so the samples are rays against the world. */
+    const p=new THREE.Vector3(sun[0],sun[1],sun[2]).add(camera.position).project(camera);
+    const W=(window.innerWidth||800)/2, H=(window.innerHeight||600)/2;
+    let visible=0;
+    const o=camera.position, d=new THREE.Vector3();
+    for (let dx=-1;dx<=1;dx++) for (let dy=-1;dy<=1;dy++){
+      d.set(p.x+dx*15/W, p.y+dy*15/H, 0.5).unproject(camera).sub(o).normalize();
+      /* shortcut: 2048-stud ray instead of the infinite depth buffer */
+      if (!this.rayHit || !this.rayHit(o, d, 2048)) visible++;
+    }
+    const f=visible/9;
+    if (f<=0){ hide(); return; }
+    const flareBrightness=Math.sqrt(Math.max(sun[1]*4,0));
+    if (sun[0]>0 && sun[1]>=-.1){
+      const v=(1-Math.pow(2*f-1,2))*0.4*Math.max(0,Math.min(1,1-sun[1]*2/Math.SQRT2));
+      place(this._raysQ, sun, sun, 0.6, [v,v,v]);
+    } else this._raysQ.visible=false;
+    place(this._flareSunQ, sun, sun, .13, [f*.5,f*.5,f*.5]);
+    const C=[look.x,look.y,look.z];
+    for (let i=0;i<12;i++){
+      const t=FLARE_POS[i], c=FLARE_COL[i];
+      const at=[C[0]+(C[0]-sun[0])*t, C[1]+(C[1]-sun[1])*t, C[2]+(C[2]-sun[2])*t];
+      place(this._flareQ[i], at, sun, FLARE_SIZE[i], [c[0]*flareBrightness,c[1]*flareBrightness,c[2]*flareBrightness]);
     }
   }
 
