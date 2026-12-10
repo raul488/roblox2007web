@@ -17,7 +17,7 @@
 (function(){
 "use strict";
 const L = window.RBLXlua;          /* loaded before rbxenv in index.html */
-if (!L) throw new Error('rbxenv requires luaport.js');
+if (!L) throw new Error('rbxenv requires luavm.js');
 const MT = L.MT;
 
 /* ------------------------------------------------------------
@@ -2554,19 +2554,14 @@ function wrapSignal(sig){
         case 'disconnect': case 'Disconnect':
           return [mkM(()=>{ sig.list.length=0; return []; })];
         case 'wait': case 'Wait':
-          return [L.mkNative(function*(ip,args){
-            let fired=false, vals=null;
-            const handler=L.mkNative(function*(hIp,hArgs){
-              fired=true; vals=hArgs||[]; return [];
-            },true);
-            const conn=sig.connect(handler, ip);
-            try {
-              while (!fired) yield {t:'wait', d:0};
-            } finally {
-              if (conn.__sigEntry) dropConnection(sig, conn.__sigEntry);
-            }
-            return vals||[];
-          },true)];
+          return [()=>L.suspend(wake=>{
+            let conn=null;
+            conn=sig.connect(hArgs=>{
+              if (conn&&conn.__sigEntry) dropConnection(sig, conn.__sigEntry);
+              wake(hArgs||[]);
+              return [];
+            }, L.currentIp()||L.sched.interp);
+          })];
       }
       return [undefined];
     }
@@ -2695,7 +2690,7 @@ function contactTouched(a, b){
   }
 }
 function clearContactEdges(look){
-  if (look.__pt) look.__pt.clear();
+  if (look&&look.__pt) look.__pt.clear();
 }
 
 /* BodyVelocity/BodyPosition on the character (Ghostwalk/JetBoots and the
@@ -3454,6 +3449,7 @@ const BCT={ [MT]:{ __index(args){
 /* ================================================================
  * script launching  one isolated env each (classic 2007 semantics)
  * ============================================================== */
+let SHARED=null;
 function applyBridge(env){
   const G=env.G;
   G.set('game', wrap(state.gameInst));
@@ -3464,7 +3460,7 @@ function applyBridge(env){
   G.set('CFrame', CFT);
   G.set('Color3', C3T);
   G.set('BrickColor', BCT);
-  G.set('shared', new L.LuaTable());
+  G.set('shared', SHARED||(SHARED=new L.LuaTable()));   /* one table for every script */
   G.set('script', wrap(state.gameInst));     /* launchScript overrides */
 }
 
@@ -3478,19 +3474,16 @@ function launchScript(inst, onUnsupported){
   applyBridge(env);
   env.G.set('script', wrap(inst));
   inst.__env=env;
-  let prog;
+  let fiber;
   try {
-    prog=L.compile(src);
+    /* chunk name = the Script's Name (the exe's default chunk is "=Script") */
+    fiber=L.sched.launchChunk(src, sName(inst)||'Script', env, ()=>{}, onUnsupported||null);
   } catch (e){
     console.error('[rbxenv] '+sName(inst)+': parse error: '+e.message);
     inst.__launched=false;
     if (onUnsupported){ try { onUnsupported(e); } catch(_){} }
     return;
   }
-  const gen=(function*(){
-    return (yield* env.execBlock(prog, L.newScope(null)));
-  })();
-  const fiber=L.sched.launchGen(gen, ()=>{}, onUnsupported||null);
   state.scriptFibers.push({inst, fiber});
   return fiber;
 }

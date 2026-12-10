@@ -32,6 +32,9 @@ assert.ok(csp, 'web/index.html has no CSP');
 const scriptSrc=(csp.match(/script-src ([^;]+)/)||[])[1]||'';
 assert.ok(scriptSrc && !/'unsafe-inline'/.test(scriptSrc),
   "script-src still allows 'unsafe-inline'");
+/* the Lua VM is WebAssembly: wasm compilation yes, JS eval no */
+assert.ok(/'wasm-unsafe-eval'/.test(scriptSrc), "script-src must allow 'wasm-unsafe-eval' for luavm");
+assert.ok(!/(^|\s)'unsafe-eval'/.test(scriptSrc), "script-src must not allow 'unsafe-eval'");
 assert.ok(/object-src 'none'/.test(csp), 'object-src is not locked down');
 assert.ok(/base-uri 'none'/.test(csp), 'base-uri is not locked down');
 assert.ok(/form-action 'none'/.test(csp), 'form-action is not locked down');

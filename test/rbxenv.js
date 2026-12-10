@@ -12,7 +12,7 @@ global.window={};
 global.performance={ now:()=>0 };
 window.BrickColorFromId=id=>({id,
   rgb:id===21?[245,205,47]:id===23?[0,0,255]:[255,255,255]});
-vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../web/js/luaport.js'),'utf8'));
+for (const f of ['lua51.wasm.js','luavm.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../web/js/',f),'utf8'));
 vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../web/js/rbxenv.js'),'utf8'));
 const L=window.RBLXlua, E=window.RBLXenv;
 
