@@ -993,14 +993,12 @@ class Renderer {
       const p=this._tmpV.copy(dir.position);
       if (p.lengthSq()<1e-9) p.set(0,1,0);
       p.normalize();
+      const col=[dir.color.r*dir.intensity,dir.color.g*dir.intensity,
+                 dir.color.b*dir.intensity];
+      /* light setter FUN_00474e00: GL_DIFFUSE and GL_SPECULAR both upload the
+       * light's own colour block (struct+0x40), GL_AMBIENT is (0,0,0,1). */
       d.setLight(0,{enabled:true,pos:[p.x,p.y,p.z,0],
-        diffuse:[dir.color.r*dir.intensity,dir.color.g*dir.intensity,
-                 dir.color.b*dir.intensity],
-        /* GL light specular is independent of the diffuse intensity.  The
-         * client leaves G3D's default white specular in place, which is what
-         * gives every part the plastic sheen even with Reflectance = 0. */
-        specular:[1,1,1],
-        atten:[1,0,0]});
+        diffuse:col, specular:col.slice(), atten:[1,0,0]});
     } else d.disableLight(0);
     for (let i=1;i<8;i++) d.disableLight(i);
     s.cameraPos=[camera.position.x,camera.position.y,camera.position.z];
