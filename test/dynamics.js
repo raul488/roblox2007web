@@ -118,4 +118,77 @@ function mkChar(px, pz){
   assert.ok(floor.__charWeld===undefined, 'static floor kept its weld flag');
 }
 
+/* ---- assembly + force-solver behaviour (Build 123 test pass) ---- */
+const STUDS=3, INLET=4, WELD=2;
+/* the solver commits poses through RBLXenv.placePart; mirror it onto the looks */
+function hookPlace(looks){
+  const by=new Map(looks.map(l=>[l.part,l]));
+  window.RBLXenv={ placePart(part,cf){
+    const l=by.get(part); l.cf=cf;
+    const R=cf.rot, h=[l.size.x/2,l.size.y/2,l.size.z/2], p=cf.pos;
+    const e=[0,1,2].map(i=>Math.abs(R[i*3])*h[0]+Math.abs(R[i*3+1])*h[1]+Math.abs(R[i*3+2])*h[2]);
+    l.aabb={min:{x:p.x-e[0],y:p.y-e[1],z:p.z-e[2]}, max:{x:p.x+e[0],y:p.y+e[1],z:p.z+e[2]}};
+  }};
+}
+const sameAsm=(a,b)=>D.asmMap.get(a)===D.asmMap.get(b);
+const brick=(n,y,surf,anchored)=>{ const l=mkLook(n,{x:0,y,z:0},{x:4,y:1,z:2},anchored); if (surf) l.surf=surf; return l; };
+/* surf order: Right,Top,Back,Left,Bottom,Front */
+
+/* 5) AutoJoin by surface type: Studs on Inlet snaps, Smooth on Smooth does not */
+{
+  const a=brick('A',0.5,[0,STUDS,0,0,INLET,0]), b=brick('B',1.5,[0,STUDS,0,0,INLET,0]);
+  D.init(mkWorld([a,b])); D.step(0);
+  assert.ok(sameAsm(a,b), 'stud/inlet stack did not snap');
+  const c=brick('C',0.5), d=brick('D',1.5);
+  D.init(mkWorld([c,d])); D.step(0);
+  assert.ok(!sameAsm(c,d), 'smooth faces must not join');
+  const e=brick('E',0.5,[0,STUDS,0,0,STUDS,0]), f=brick('F',1.5,[0,STUDS,0,0,STUDS,0]);
+  D.init(mkWorld([e,f])); D.step(0);
+  assert.ok(!sameAsm(e,f), 'Studs on Studs is not a snap pair');
+}
+/* 6) a Weld face bonds across a gap (up to 1.2), an anchored member makes the cluster static */
+{
+  const base=brick('Base',0.5,null,true), w=brick('W',2.0,[0,0,0,0,WELD,0]);   /* 1.0 stud gap */
+  D.init(mkWorld([base,w])); D.step(0);
+  assert.ok(sameAsm(base,w), 'weld face did not bond across 1 stud');
+  assert.ok(D.asmMap.get(w).static, 'cluster with an anchored member must be static');
+  const far=brick('Far',3.0,[0,0,0,0,WELD,0]);                                /* 2 stud gap */
+  D.init(mkWorld([base,far])); D.step(0);
+  assert.ok(!sameAsm(base,far), 'weld bonded beyond its range');
+}
+/* 7) a free brick dropped on an anchored floor lands on the top face and sleeps */
+{
+  const floor=mkLook('F',{x:0,y:-1,z:0},{x:100,y:2,z:100},true);
+  const b=brick('B',6);
+  hookPlace([floor,b]); D.init(mkWorld([floor,b]));
+  for (let i=0;i<600;i++) D.step(1/60);
+  assert.ok(Math.abs(b.aabb.min.y-0)<0.1, 'resting height '+b.aabb.min.y);
+  assert.ok(Math.abs(b.cf.pos.x)<0.5 && Math.abs(b.cf.pos.z)<0.5, 'drifted '+JSON.stringify(b.cf.pos));
+  assert.ok(D.asmMap.get(b).asleep, 'brick never went to sleep');
+}
+/* 8) Friction: a sliding brick stops, sooner on a rougher floor */
+{
+  const slide=(mu)=>{
+    const floor=mkLook('F',{x:0,y:-1,z:0},{x:400,y:2,z:100},true);
+    const b=brick('B',0.55); floor.friction=mu; b.friction=mu;
+    hookPlace([floor,b]); D.init(mkWorld([floor,b]));
+    D.asmMap.get(b).vel.x=20;
+    for (let i=0;i<300;i++) D.step(1/60);
+    return b.cf.pos.x;
+  };
+  const rough=slide(0.6), smooth=slide(0.05);
+  assert.ok(rough>0.5 && rough<12, 'rough slide '+rough);
+  assert.ok(smooth>rough*1.5, 'low friction should slide farther: '+smooth+' vs '+rough);
+}
+/* 9) Explosion cuts joints and kicks the pieces apart (FUN_005ad770) */
+{
+  const floor=mkLook('F',{x:0,y:-1,z:0},{x:100,y:2,z:100},true);
+  const a=brick('A',0.5,[0,STUDS,0,0,INLET,0]), b=brick('B',1.5,[0,STUDS,0,0,INLET,0]);
+  hookPlace([floor,a,b]); D.init(mkWorld([floor,a,b])); D.step(0);
+  assert.ok(sameAsm(a,b));
+  D.blastPart(b,{x:0,y:0.5,z:3},4,500000);
+  D.step(1/60);
+  assert.ok(!sameAsm(a,b), 'blast did not cut the snap joint');
+}
+
 console.log('ALL DYNAMICS TESTS PASSED');
