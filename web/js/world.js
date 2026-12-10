@@ -512,8 +512,13 @@ class WorldBuilder {
      * is baked into the vertex UVs and their brick colour becomes the
      * material colour, so sizes/colours merge into one mesh per tile
      * instead of one material array per distinct part size. */
-    const plain={pos:[],nor:[],col:[],idx:[],vo:0};
-    const texBuckets=new Map();    // baseTexture|colour -> {pos,nor,uv,idx,vo,mat}
+    /* Spatial chunks: every bucket is split by a 3D grid cell of BATCH_CELL
+     * studs so each merged mesh gets a tight bounding sphere and frustum
+     * culling can skip the parts of the map that are off-screen. */
+    const BATCH_CELL=this.BATCH_CELL||128;
+    const plains=new Map();        // cell -> {pos,nor,col,idx,vo}
+    let plain=null;
+    const texBuckets=new Map();    // cell|baseTexture|colour -> {pos,nor,uv,idx,vo,mat}
     this._batchTexMats=this._batchTexMats||new Map();
     for (const look of this.partLook.values()){
       const wasBatched=!!look.__batched;
@@ -535,6 +540,12 @@ class WorldBuilder {
       /* parts carry pure rotations (orthonormal rows): transform inline
        * p' = R·p + P, n' = R·n  no per-vertex Matrix/Vector3 calls */
       const R=look.cf.rot, P=look.cf.pos;
+      const cell=Math.floor(P.x/BATCH_CELL)+','+Math.floor(P.y/BATCH_CELL)+','+Math.floor(P.z/BATCH_CELL);
+      plain=plains.get(cell);
+      if (!plain){ plain={pos:[],nor:[],col:[],idx:[],vo:0}; plains.set(cell,plain); }
+      /* a mirrored basis (det<0, e.g. the torso) flips triangle winding;
+       * restore it so back-face culling keeps the outside faces */
+      const flip=(R[0]*(R[4]*R[8]-R[5]*R[7])-R[1]*(R[3]*R[8]-R[5]*R[6])+R[2]*(R[3]*R[7]-R[4]*R[6]))<0;
       const g=this._geoBlock(look.size);
       const pv=g.attributes.position.array, nv=g.attributes.normal.array, ix=g.index.array;
       const uv=g.attributes.uv&&g.attributes.uv.array;
@@ -568,6 +579,9 @@ class WorldBuilder {
           }
           plain.idx.push(ni);
         }
+        if (flip) for (let k=plain.idx.length-grp.count;k<plain.idx.length;k+=3){
+          const t=plain.idx[k+1]; plain.idx[k+1]=plain.idx[k+2]; plain.idx[k+2]=t;
+        }
         return base;
       };
       if (!Array.isArray(mat)){
@@ -578,16 +592,16 @@ class WorldBuilder {
           if (!m){ continue; }
           const baseTex=surfaceBaseTexture(m.map);
           if (!baseTex){ addPlainGroup(grp,m); continue; }
-          const key=baseTex.uuid+'|'+(m.color?m.color.getHex():0xffffff);
+          const mkey=baseTex.uuid+'|'+(m.color?m.color.getHex():0xffffff), key=cell+'|'+mkey;
           let B=texBuckets.get(key);
           if (!B){
-            let bm=this._batchTexMats.get(key);
+            let bm=this._batchTexMats.get(mkey);
             if (!bm){
               bm=new THREE.MeshLambertMaterial({
                 map:baseTex, color:m.color?m.color.clone():new THREE.Color(1,1,1),
-                side:THREE.DoubleSide
+                side:THREE.FrontSide
               });
-              this._batchTexMats.set(key,bm);
+              this._batchTexMats.set(mkey,bm);
             }
             B={pos:[],nor:[],uv:[],idx:[],vo:0,mat:bm};
             texBuckets.set(key,B);
@@ -607,6 +621,9 @@ class WorldBuilder {
             }
             B.idx.push(ni);
           }
+          if (flip) for (let k=B.idx.length-grp.count;k<B.idx.length;k+=3){
+            const t=B.idx[k+1]; B.idx[k+1]=B.idx[k+2]; B.idx[k+2]=t;
+          }
         }
       }
       look.__batched=true;
@@ -616,14 +633,16 @@ class WorldBuilder {
        * would otherwise walk thousands of hidden part meshes every frame. */
       if (look.obj.parent===this.scene) this.scene.remove(look.obj);
     }
-    if (plain.vo){
+    const plainMat=this._batchPlainMat||(this._batchPlainMat=new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.FrontSide}));
+    for (const plain of plains.values()){
+      if (!plain.vo) continue;
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(plain.pos),3));
       geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(plain.nor),3));
       geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(plain.col),3));
       geo.setIndex(new THREE.BufferAttribute(new Uint32Array(plain.idx),1));
       geo.computeBoundingSphere();
-      const mesh=new THREE.Mesh(geo, new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide}));
+      const mesh=new THREE.Mesh(geo, plainMat);
       mesh.frustumCulled=true;
       this.scene.add(mesh);
       out.push(mesh);

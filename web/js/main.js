@@ -717,7 +717,8 @@ function loop(){
     clock.getDelta(); acc=0; return;
   }
   const t0=performance.now();
-  const dt=Math.min(0.05, clock.getDelta());
+  const rawDt=clock.getDelta();
+  const dt=Math.min(0.05, rawDt);
   acc+=dt;
   let n=0;
   while (acc>=STEP && n<4){ step(STEP); acc-=STEP; n++; }
@@ -727,6 +728,29 @@ function loop(){
   perf.frames++;
   perf.stepMs+=t1-t0; perf.renderMs+=t2-t1;
   perf.lastStepMs=t1-t0; perf.lastRenderMs=t2-t1;
+  if (canRender) adaptResolution(rawDt, t2-t0);
+}
+
+/* Dynamic resolution (browser guard, not in the 2007 client): when frames
+ * are slow and the CPU side is not the cause, the GPU is fill-bound, so drop
+ * the render pixel ratio a step (MSAA HiDPI canvases cost up to 4x).  It
+ * climbs back only after a long calm spell and never within 20 s of the last
+ * drop, so it cannot oscillate. */
+const AR={ n:0, sum:0, cpu:0, base:0, floor:0.75, lastDrop:-1e9, lastRaise:-1e9, calm:0 };
+function adaptResolution(rawDt, cpuMs){
+  if (!renderer || !renderer.setPixelRatio || rawDt>0.25) return;
+  if (!AR.base) AR.base=renderer.pixelRatio||Math.min(window.devicePixelRatio||1,2);
+  AR.n++; AR.sum+=rawDt*1000; AR.cpu+=cpuMs;
+  if (AR.n<90) return;
+  const avg=AR.sum/AR.n, cpu=AR.cpu/AR.n; AR.n=0; AR.sum=0; AR.cpu=0;
+  const now=performance.now(), cur=renderer.pixelRatio;
+  if (avg>24 && cpu<avg*0.5 && cur>AR.floor){
+    if (now-AR.lastRaise<60000) AR.base=cur;   /* the last raise did not hold: cap it */
+    renderer.setPixelRatio(Math.max(AR.floor, cur>1.0? Math.max(1.0,cur-0.5) : cur-0.25));
+    AR.lastDrop=now; AR.calm=0; resize();
+  } else if (avg<15 && cur<AR.base && now-AR.lastDrop>20000){
+    if (++AR.calm>=3){ renderer.setPixelRatio(Math.min(AR.base, cur+0.25)); AR.calm=0; AR.lastDrop=now; AR.lastRaise=now; resize(); }
+  } else AR.calm=0;
 }
 
 function step(dt){
