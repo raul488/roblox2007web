@@ -135,8 +135,9 @@ function boot(){
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
   scene=new THREE.Scene();
   /* RBX::Camera ctor (FUN_00590aa0) sets G3D GCamera field of view
-   * 1.0471976 rad = 60 deg, HORIZONTAL in G3D 6 (left to right edge);
-   * near plane is GCamera's 0.1 (FUN_004fbd80).  Far is +Inf there.
+   * 1.0471976 rad = 60 deg, VERTICAL: FUN_004fbaf0 stores
+   * imagePlaneDepth = 1/(2 tan(fov/2)), G3D 6's unit-height image plane.
+   * Near plane is GCamera's 0.1 (FUN_004fbd80).  Far is +Inf there.
    * shortcut: far clamped to 6000 (sky box is 4000); fine until a place needs farther. */
   camera=new THREE.PerspectiveCamera(60, 1, 0.1, 6000);
   window.__camera=camera;          // world.rayFromCamera fallback
@@ -177,8 +178,6 @@ function resize(){
   const w=window.innerWidth, h=window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect=w/h;
-  /* three.js fov is vertical: convert the exe's 60 deg horizontal FOV */
-  camera.fov=2*Math.atan(Math.tan(Math.PI/6)/camera.aspect)*180/Math.PI;
   camera.updateProjectionMatrix();
   if (tagCanvas&&tagCtx){
     const dpr=Math.min(window.devicePixelRatio||1, 2);
