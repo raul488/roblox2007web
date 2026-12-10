@@ -1,10 +1,9 @@
 /* ============================================================
- * physics.js  Humanoid kinematic solver.
- * The classic Humanoid ran a custom kinematic stepper: gravity
- * 196.2 studs/s², walkspeed 16, jump impulse 50 (canonical 2007
- * values  see AGENTS.md), axis-separated AABB sweeps with auto
- * step-up onto 2-stud ledges. World colliders come from the
- * parsed place (world.colliders), never approximated by hand.
+ * physics.js  Humanoid body, ported from the exe's state classes:
+ * Running (hip spring + walk servo, FUN_005e92e0), Jumping
+ * (FUN_00611430), Freefall (FUN_0061b750), floor ray FUN_006110c0,
+ * integrated at the kernel's 1/4560 s substep. Walls and ceilings
+ * still use the port's box sweeps (the exe collides the rig parts).
  * ============================================================ */
 (function(){
 "use strict";
@@ -15,15 +14,14 @@ class Humanoid {
     this.world=world;
     this.remote=!!(opts&&opts.remote);   // replicated avatar: no local carry/events/pushes
     this.onGround=false;
-    this.stepHeight=2.3;       // easy walk-up over 2-stud borders like the classic rig
     this.walkSpeed=16;
     this.jumpPower=50;
     this.gravity=-196.2;
-    this.friction=0.3;         // mined surface friction uniform value
     this.wasLeftReleased=false;
     this.jumpLatch=false;
     this.jumping=false;
     this.jumpTime=0;           // Jumping state safety window (decomp ~0.5 s)
+    this.state='Freefall';     // Running | Jumping | Freefall (exe state classes)
   }
   /* velocity is owned by the character (scripts read/write it
    * the pads' Torso.Velocity=(0,200,0) port writes straight to it) */
@@ -222,8 +220,9 @@ class Humanoid {
       }
     }
     const v=this.velocity;
+    const p=c.group.position;
 
-    // gather desired ground velocity from camera-relative input
+    // desired walk velocity from camera-relative input (exe: MoveDirection*16)
     let ix=0, iz=0;
     const md=input.moveDir;
     if (md && (md.x||md.z)){ ix=md.x; iz=md.z; }
@@ -231,121 +230,117 @@ class Humanoid {
     if (want.lengthSq()>1) want.normalize();
     want.multiplyScalar(this.walkSpeed);
 
-    /* FUN_005e9b90 (Running): desired horizontal velocity is
-     * MoveDirection * 16  the ground state tracks it directly. Air keeps
-     * a small control lerp; the decomp base state is force-based (PD 1250)
-     * and is approximated here by the kinematic solver. */
-    c.climbing=false;                   /* set only by the Running-state ray boost */
-    if (this.onGround){
-      if (want.lengthSq()>0.001){
-        v.x=want.x; v.z=want.z;
-        if (this._rayBoost(want)){
-          /* FUN_005e9b90 :477260-477268: vx,vz *= 0.7, vy = |v|*0.7 */
-          c.climbing=true;
-          v.y=Math.max(v.y, Math.hypot(want.x,want.z)*0.7);
-          v.x*=0.7; v.z*=0.7;
-        }
-      } else {
-        const damp=Math.max(0.002, Math.pow(this.friction, dt*60)); // classic friction per tick
-        v.x*=damp; v.z*=damp;
-      }
-    } else {
-      const accel=2.4;
-      v.x+=(want.x-v.x)*Math.min(1, accel*dt);
-      v.z+=(want.z-v.z)*Math.min(1, accel*dt);
-    }
-    v.y+=this.gravity*dt;
-
-    if (c.scriptJump){                  /* Humanoid.Jump=true from a script */
-      c.scriptJump=false;
-      if (this.onGround){
-        this.jumping=true; this.jumpTime=0; this.onGround=false;
-        if (c.onJumped) c.onJumped();
-      }
-    }
+    /* ---- Humanoid state machine (Running / Jumping / Freefall vtables at
+     * 0x7bfbf0 / Jumping / Freefall, see AGENTS.md Build 123) ---- */
+    const fireJumping=b=>{ if (!this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
+      window.RBLXenv.fireHumanoidEvent('Jumping', [b]); };
+    let jumpReq=false;
+    if (c.scriptJump){ c.scriptJump=false; jumpReq=true; }   /* Humanoid.Jump=true */
     if (input.jump && !this.jumpLatch){
       this.jumpLatch=true;
-      /* Humanoid.Jumping(true) is the jump-input edge (classic event feeds
-       * the JetPack toggle and the humanoidSound jump sound).  It must fire
-       * even mid-air so a second press can toggle a jetpack off. */
-      if (!this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
-        window.RBLXenv.fireHumanoidEvent('Jumping', [true]);
-      if (this.onGround){
-        this.jumping=true;
-        this.jumpTime=0;
-        this.onGround=false;
-        if (c.onJumped) c.onJumped();
-      }
+      /* the jump-input edge also feeds JetPack/humanoidSound mid-air */
+      fireJumping(true);
+      jumpReq=true;
     }
     if (!input.jump) this.jumpLatch=false;
-    /* FUN_00611430: force = (50 − vy) * 5000, applied mass-scaled. The
-     * integrator divides by the same mass, so the effective acceleration is
-     * (50 − vy) * 5000, NOT /112 (which puts the ramp's steady state at
-     * ~48.9, so `jumping` never clears and the character floats upward). */
-    if (this.jumping){
-      this.jumpTime+=dt;
-      if (v.y < this.jumpPower){
-        const k=Math.min(1, 5000*dt);
-        v.y+=(this.jumpPower-v.y)*k;
-        if (v.y>=this.jumpPower-0.1){ v.y=this.jumpPower; this.jumping=false; }
-      } else this.jumping=false;
-      /* hard safety: never keep the jump force alive indefinitely */
-      if (this.jumpTime>=0.5) this.jumping=false;
+
+    if (c.heldByServo){
+      /* a BodyPosition servo (crane escort) owns the body: no floor spring */
+      this.state='Freefall';
+      v.y+=this.gravity*dt;
+      p.x+=v.x*dt; this._sweep('x');
+      p.z+=v.z*dt; this._sweep('z');
+      p.y+=v.y*dt;
+      this.onGround=false; this.groundLook=null; c.climbing=false;
+    } else {
+      /* Running update (FUN_005e9d50 -> FUN_005e9b90): desired velocity and
+       * the "ground ahead" boost are evaluated once per state update */
+      const vd={x:0,y:0,z:0};
+      c.climbing=false;
+      if (this.state==='Running' && want.lengthSq()>0.001){
+        vd.x=want.x; vd.z=want.z;
+        if (this._rayBoost(want)){
+          /* :477260-477268: vx,vz *= 0.7, vy = |v|*0.7 */
+          c.climbing=true;
+          vd.y=Math.hypot(want.x,want.z)*0.7;
+          vd.x*=0.7; vd.z*=0.7;
+        }
+      }
+      if (this.state==='Running' && jumpReq){
+        this.state='Jumping'; this.jumpTime=0;
+        if (c.onJumped) c.onJumped();
+      }
+      /* the kernel ticks at 240 Hz; one floor ray per tick, forces per
+       * 1/4560 s substep (19 per tick, Kernel::step 0x5c7dd0) */
+      const TICKS=Math.max(1, Math.round(dt*240)), H=dt/TICKS/19;
+      let dx=0, dz=0;
+      for (let t=0; t<TICKS; t++){
+        const floor=this._floorRay();
+        const was=this.state;
+        if (!floor && (was==='Running' || was==='Jumping')) this.state='Freefall';
+        else if (floor && was==='Freefall'){
+          this.state='Running';
+          if (c.onLanded) c.onLanded();
+          fireJumping(false);
+        }
+        this.groundLook=floor? floor.look : null;
+        const st=this.state;
+        const ratio=floor? this._floorMassRatio(floor.look) : 1;
+        const fr=floor? this._frictionOf(floor.look) : 1;
+        /* FUN_005e92e0: floor Friction below 0.3 scales the walk force by
+         * Friction^2 (0.3f at 0x79edb0) */
+        const fscale=fr<0.3? fr*fr : 1;
+        for (let k=0; k<19; k++){
+          let ax=0, ay=this.gravity, az=0;
+          if (st==='Running'){
+            /* hip spring: target torso y = floor + Torso.Size.y/2 + Leg.Size.y */
+            if (floor){
+              const s=(floor.y+3.0-p.y)*10000 - v.y*1250;
+              if (s>0 && ay<s) ay+=Math.min(s-ay, 10000)*ratio;
+            }
+            /* walk servo: (target - v)*1250 minus the force already on the
+             * body, clamped per axis to (±1000, [0,10000], ±200) (0x8ae098) */
+            let fx=(vd.x - v.x)*1250, fz=(vd.z - v.z)*1250;
+            let fy=vd.y>0? (vd.y - v.y)*1250 - ay : 0;
+            fx=Math.max(-1000, Math.min(1000, fx))*ratio*fscale;
+            fy=Math.max(0, Math.min(10000, fy))*ratio;
+            fz=Math.max(-200, Math.min(200, fz))*ratio*fscale;
+            ax+=fx; ay+=fy; az+=fz;
+          } else if (st==='Jumping'){
+            /* FUN_00611430: (50 - vy)*5000 while standing on a floor */
+            const j=(this.jumpPower - v.y)*5000;
+            if (j<=0){ this.state='Freefall'; }
+            else if (floor && ay<j) ay+=(j-ay)*ratio;
+          }
+          /* Freefall (FUN_0061b750): yaw torque only, no walk force */
+          v.x+=ax*H; v.y+=ay*H; v.z+=az*H;
+          dx+=v.x*H; dz+=v.z*H; p.y+=v.y*H;
+        }
+        if (this.state==='Jumping'){
+          this.jumpTime+=dt/TICKS;
+          if (this.jumpTime>=0.5) this.state='Freefall';
+        }
+      }
+      if (v.y>0) this._ceilingSweep(p.y-3.0-v.y*dt, this.yawBox(), p);
+      p.x+=dx; this._sweep('x', dx);
+      p.z+=dz; this._sweep('z', dz);
+      this.onGround=this.state==='Running';
     }
+    this.jumping=this.state==='Jumping';
 
     /* 2007 humanoid: the rig turns to face the direction it walks. The
      * rig/decal front is local -Z (Face=5 decal planes sit at -Z), so the
      * world forward for yaw θ is (-sinθ, -cosθ)  matching the camera
-     * move basis in main.js  giving θ = atan2(-vx, -vz). Turn is servo
-     * smooth; the decomp idle yaw servo uses ×8.0. */
-    const hspeed=Math.hypot(v.x, v.z);
-    if (hspeed>0.6){
-      const target=Math.atan2(-v.x, -v.z);
+     * move basis in main.js  giving θ = atan2(-vx, -vz). Running turns
+     * at angle error ×8 (FUN_005e9b90 :477258). */
+    if (want.lengthSq()>0.001 && this.state==='Running'){
+      const target=Math.atan2(-want.x, -want.z);
       let d=target-c.group.rotation.y;
       while (d> Math.PI) d-=Math.PI*2;
       while (d<-Math.PI) d+=Math.PI*2;
-      c.group.rotation.y+=d*Math.min(1, 8*dt);   /* idle yaw servo ×8.0 (decomp) */
+      c.group.rotation.y+=d*Math.min(1, 8*dt);
     }
 
-    /* tunneling guard: how far the feet can sink below a top face in one
-     * step (falling at 50..150 studs/s crosses a 1-stud brick between frames) */
-    const sink=Math.max(1.0, -v.y*dt+0.4);
-    this._sinkWindow=sink;
-
-    const p=c.group.position;
-    const prevFeet=p.y-3.0;
-
-    /* ---- axis-separated movement ---- */
-    p.x += v.x*dt;
-    this._sweep('x');
-    p.z += v.z*dt;
-    this._sweep('z');
-
-    this.groundLook=null;                 // rebuilt under the feet each step
-    p.y += v.y*dt;
-    if (c.heldByServo){
-      /* a BodyPosition servo (crane escort) owns the body: no landing
-       * face, no ground probe, no head bump  those clamps zeroed the
-       * servo's vy every tick and the fight strobed the camera */
-      this.onGround=false;
-    } else {
-      const landed=this._vertical(v.y, prevFeet, input);
-      if (v.y<=0 && landed){
-        const wasAir=!this.onGround;
-        v.y=0;
-        this.jumping=false;
-        if (wasAir && c.onLanded) c.onLanded();
-        this.onGround=true;
-        /* close the boolean jump state: humanoidSound pauses the jump
-         * sound and a JetPack turns off when the character lands */
-        if (wasAir && !this.remote && window.RBLXenv&&window.RBLXenv.fireHumanoidEvent)
-          window.RBLXenv.fireHumanoidEvent('Jumping', [false]);
-      } else {
-        const gp=this._groundProbe();
-        this.groundLook = gp||null;         // collider record (friction/elasticity/velocity)
-        this.onGround = gp;
-      }
-    }
     /* dynamic geometry that moved into the idle body between physics
      * steps: push the character out (car/prop hits the player) */
     if (!this.remote) this._pushOutDynamic();
@@ -433,21 +428,19 @@ class Humanoid {
     return !!(h && h.distance>0);
   }
 
-  _sweep(axis){
+  _sweep(axis, disp){
     const c=this.c, p=c.group.position;
-    const myV=axis==='x'? this.velocity.x : this.velocity.z;
+    const myV=disp!=null? disp : (axis==='x'? this.velocity.x : this.velocity.z);
     /* No motion on this axis → no sweep. Resolving an axis the player did
      * not move along ejects the character sideways out of long walls
      * (pushing to the nearer of the two faces). */
     if (Math.abs(myV)<1e-6) return;
     const feet=p.y-3.0;
     const k=this.yawBox();
-    /* step-up assist is a GROUNDED behavior: on the ground, ledges within
-     * stepHeight are walked over (they never block horizontally; pushing
-     * the body out of the brick it stands on is the walk-on-plate teleport);
-     * airborne, only the flush-support epsilon is skipped so a jump still
-     * collides with low walls */
-    const stepBand=this.onGround? this.stepHeight : 0.06;
+    /* the exe has no step-up: character.rbxm's legs are CanCollide=false, so
+     * only the torso and above block (feet+legY). Steps are climbed by the
+     * floor ray + hip spring once the torso is over them. */
+    const stepBand=2.0;
     for (const o of this._near(k,4,3)){
       if (o.destroyed || !o.aabb || o.__charIgnore) continue;
       if (o.aabb.max.y - feet <= stepBand) continue;
@@ -572,81 +565,37 @@ class Humanoid {
     return null;
   }
 
-  _vertical(vy, prevFeet, input){
-    const c=this.c, p=c.group.position;
-    const feet=p.y-3.0;
-    const k=this.yawBox();
-    const md=input&&input.moveDir;
-    const moving=!!(md&&(md.x*md.x+md.z*md.z)>1e-6);
-    if (vy>0){
-      this._ceilingSweep(prevFeet, k, p);
-      return false;
+  /* FUN_006110c0 floor ray: from the torso bottom (torso frame (0,-1,0)),
+   * straight down, length Leg.Size.y*1.5+1 while a floor is held and
+   * Leg.Size.y*1.1+1 otherwise. Returns {look, y} of the hit.
+   * shortcut: the exe retries at offsets around the torso when the centre
+   * ray misses (loop at :FUN_006110c0); the port samples the centre and the
+   * four torso-footprint corners. */
+  _floorRay(){
+    const w=this.world, p=this.c.group.position;
+    if (!w || !w.rayHit) return null;
+    const len=2*(this._hadFloor? 1.5 : 1.1)+1;
+    const yaw=this.c.group.rotation.y||0, cs=Math.cos(yaw), sn=Math.sin(yaw);
+    let best=null;
+    for (const [lx,lz] of [[0,0],[1,0.5],[-1,0.5],[1,-0.5],[-1,-0.5]]){
+      const o={ x:p.x+lx*cs+lz*sn, y:p.y-1.0, z:p.z-lx*sn+lz*cs };
+      const h=w.rayHit(o, {x:0,y:-1,z:0}, len);
+      if (h && (!best || h.hit.y>best.y)) best={ look:h.look, y:h.hit.y };
+      if (best && lx===0) break;          // centre hit wins, like the exe
     }
-    /* Resolve the whole tick once: highest landing face, or the highest
-     * low ledge in front. Never iterate a stack of bricks upward  that
-     * let a wall of 2-stud bricks be climbed in a single frame. */
-    let land=null, step=null, landY=null, stepY=null;
-    for (const o of this._near(k,4,4)){
-      if (o.destroyed||!o.aabb||o.__charIgnore) continue;
-      const tilted=this._tilted(o);
-      let top;
-      const a=o.aabb;
-      const cx=(a.min.x+a.max.x)/2, cz=(a.min.z+a.max.z)/2;
-      if (tilted){
-        if (!this._footprintOverlap(o, k)) continue;
-        const span=this._obbSupport(o, k);
-        if (!span) continue;
-        top=span.max;
-      } else {
-        if (!this.boxOverlap(o)) continue;
-        top=a.max.y;
-      }
-      if (top<=prevFeet+0.06 && top>=feet-this._sinkWindow){
-        if (!land||top>landY){ land=o; landY=top; }
-      } else if (top>feet && top-feet<=this.stepHeight && (tilted||moving)){
-        /* a tilted surface under the footprint is always underfoot; an
-         * upright ledge must be in the direction of travel */
-        if (tilted || (cx-p.x)*md.x+(cz-p.z)*md.z>=-0.01){
-          if (!step||top>stepY){ step=o; stepY=top; }
-        }
-      }
-    }
-    /* The floor under the feet is a landing candidate every tick; a low
-     * ledge in front must win over it or walking into a 2-stud border just
-     * stops at the face. Pick the higher of the two. */
-    let support=land, supportTop=landY;
-    if (step && (!support || stepY>supportTop)){ support=step; supportTop=stepY; }
-    if (!support) return false;
-    p.y+=supportTop-feet;
-    this.velocity.y=0;
-    this.groundLook=support;
-    return true;
+    this._hadFloor=!!best;
+    return best;
   }
-
-  _groundProbe(){
-    /* Choose the highest top at/below the feet, not the first collider
-     * whose vertical span contains feet-0.08 (a wall beside the player
-     * would count as ground). */
-    const k=this.yawBox();
-    const feet=k.yLo;
-    let best=null, bestTop=-Infinity;
-    for (const o of this._near(k,2,2)){
-      if (o.destroyed || !o.aabb || o.__charIgnore) continue;
-      const tilted=this._tilted(o);
-      if (!this._sat2(k, this._partBox(o))) continue;
-      let top;
-      if (tilted){
-        const span=this._obbSupport(o, k);
-        if (!span) continue;
-        top=span.max;
-      } else {
-        top=o.aabb.max.y;
-      }
-      if (top>feet+0.12) continue;       // a wall/step, not support
-      if (top<feet-0.6) continue;        // too far below to stand on
-      if (top>bestTop){ bestTop=top; best=o; }
-    }
-    return best||false;
+  /* min(floor assembly mass, body mass)/body mass: the exe scales every
+   * humanoid force by the lighter of the two (FUN_005e92e0 :476846) */
+  _floorMassRatio(look){
+    const D=window.RBLXdyn, a=D&&D.asmMap&&D.asmMap.get(look);
+    if (!a || a.static || !(a.mass>0)) return 1;
+    return Math.min(1, a.mass/this.bodyMass());
+  }
+  _frictionOf(look){
+    const f=look && look.friction;
+    return (typeof f==='number' && isFinite(f))? f : 0.3;
   }
 }
 
