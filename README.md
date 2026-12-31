@@ -11,7 +11,7 @@ This replaces the older port that used to be in this repository. That one is sti
 ## Playing
 
 Pick a place on the first screen, or drop your own `.rbxl` file on the page, then choose **Play Alone** or **Host a Game**.
-The first visit downloads about 55 MB. It needs a browser with WebGL 2; it was tested in Chromium and Google Chrome.
+The first visit downloads about 10 MB. It needs a browser with WebGL 2; it was tested in Chromium and Google Chrome.
 
 - **WASD** or arrow keys to walk, **Space** to jump
 - **Right-drag** or push the mouse against the border to look around, **wheel** to zoom

@@ -40,7 +40,7 @@
 
         const chunks = [];
         const headers = response.headers;
-        const total = Number(headers.get('Content-Length') || packageSize);
+        const total = packageSize;
         let loaded = 0;
 
         Module['setStatus'] && Module['setStatus']('Downloading data...');
