@@ -1,30 +1,19 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; child-src 'none'">
-<title>Roblox 0.3.368 (March 2007) browser port</title>
-<meta name="description" content="Play the March 2007 Roblox client (0.3.368) in your browser: classic places, avatar colours, chat and tools, no install.">
-<meta name="robots" content="index,follow">
-<link rel="canonical" href="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/">
-<meta property="og:type" content="website">
-<meta property="og:title" content="Play Roblox 0.3.368 (March 2007) in your browser">
-<meta property="og:description" content="A WebGL port of the 2007 Roblox client, playable in the browser with no install.">
-<meta property="og:url" content="https://raul488.github.io/Roblox-March-2007-Browser-Port-/web/">
-<!-- GitHub Pages serves the repo root, but the app lives in web/.
-     Relative redirect so it also works on project pages (/<repo>/). -->
-<meta http-equiv="refresh" content="0; url=web/">
+<title>Roblox</title>
+<link rel="icon" href="data:,">
 <style>
-  html,body{ height:100%; margin:0; background:#18354f; color:#dbe7f2;
-             font-family:'Comic Sans MS','Segoe UI',sans-serif; }
-  body{ display:flex; align-items:center; justify-content:center; text-align:center; }
-  a{ color:#8fc3f2; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    #say { position: fixed; inset: 0; margin: auto; height: 3em; text-align: center; color: #fff; font: 16px sans-serif; }
+    #cursor { position: fixed; left: 0; top: 0; pointer-events: none; display: none; }
 </style>
-<script src="redirect.js"></script>
-</head>
-<body>
-  <p>Redirecting to the client…<br>
-     <a href="web/">Click here if nothing happens.</a></p>
-</body>
+<canvas id="canvas"></canvas>
+<div id="say" role="status">Loading Roblox...</div>
+<svg id="cursor" width="32" height="32" viewBox="-16 -16 32 32" fill="#000" stroke="#fff"></svg>
+<script src="page.js"></script>
+<script>Module.noRoblox = true;</script>
+<script src="files.js"></script>
+<script src="roblox-web.js"></script>
 </html>

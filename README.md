@@ -1,58 +1,50 @@
-# Roblox 0.3.368.0 (2007) browser port
+# Roblox 0.3.368.0 (March 2007) in the browser
 
 **[Play it in your browser](https://raul488.github.io/roblox2007web/)**
 
-The March 2007 Roblox client, rebuilt for the browser. Numbers and behavior
-come from the decompiled `Roblox.exe` and the files it shipped with, not from
-later Roblox versions.
+The March 2007 Roblox client, rebuilt in Rust from its decompiled code and compiled to WebAssembly. Physics, humanoids,
+scripts, tools, rendering, chat and the editor follow the original program and measurements of it running, not later
+versions of Roblox.
 
-Built with claude and opencode. The original client is MaximumADHD's
+This replaces the older port that used to be in this repository. That one is still in the commit history.
+
+## Playing
+
+Pick a place on the first screen, or drop your own `.rbxl` file on the page, then choose **Play Alone** or **Host a Game**.
+The first visit downloads about 55 MB. It needs a browser with WebGL 2; it was tested in Chromium and Google Chrome.
+
+- **WASD** or arrow keys to walk, **Space** to jump
+- **Right-drag** or push the mouse against the border to look around, **wheel** to zoom
+- **1-0** for tools, **/** to chat
+- **F8** caps the frame rate
+- **Esc** frees the mouse
+
+**My ROBLOX** changes your body colors. **Edit** opens the 2007 editor. What you save there is kept in your browser and
+downloaded as well.
+
+## Playing together
+
+Host a game and send your friends the code that is copied for you; they paste it under **Join a Friend**. Up to 10 people
+fit in a game. It runs on the host's computer, so the host's tab has to stay open.
+
+Everything goes through the public relays of [iroh](https://www.iroh.computer/), which are slow: joining a big place can take
+half a minute or longer, and answers come late for the first seconds. With several guests it may be too slow to play.
+
+Only let people run scripts in your game if you trust them, and only open place files you trust.
+
+## What doesn't work here
+
+A page on GitHub can't fetch anything from Roblox. So the Catalog has no pictures, T-shirts don't show in the game, and
+Toolbox models and anything that places load by ID are missing.
+
+## Files
+
+This repository holds the finished build, not the source. To run it yourself, serve the folder with any web server,
+such as `python3 -m http.server`, and open the address it gives.
+
+## Credits
+
+Built with Claude. The original client comes from MaximumADHD's
 [Roblox_0.3.368.0](https://github.com/MaximumADHD/Roblox_0.3.368.0).
 
-## Running it
-
-Open `web/index.html` in a modern browser. No server or install needed, and it
-works offline. Everything it needs is in `web/`.
-
-Pick a place on the start page, or drag a `.rbxl`/`.rbxm` XML file onto the
-window. You can change your body colors, T-shirt and face there too.
-
-## Controls
-
-- **WASD** move, **Space** jump, **right-drag** camera, **wheel** zoom
-- **1-0** hotbar
-- **/** then **Enter** to chat. The speech-bubble button opens Safe Chat.
-
-## What is ported
-
-- Scripts run on real Lua 5.1 (compiled to WebAssembly) with the 2007 API only.
-- The character, physics, lighting and HUD follow the exe's code and constants.
-- `AGENTS.md` lists what is exact and what is still a guess.
-
-## Multiplayer
-
-One player hosts a room in their browser and others join through a private
-relay (not included here). Players never connect directly, so IP addresses stay
-hidden. The host runs the game, so a modified host can cheat in its own room.
-The host's tab must stay open and visible.
-
-The relay sees room names, display names, chat, avatars and game state.
-
-## Chat and names
-
-Chat is ASCII-only, limited to 100 characters, and filtered for profanity and
-slurs. Sending a slur mutes you for one minute. Safe Chat mode allows only the
-preset phrases. Names are limited to 20 characters, and a filtered name becomes
-`Player1`.
-
-## Safety
-
-The bundled places are archived 2007 content. Imported place files run their
-scripts, so only load files you trust. The page blocks outside URLs and place
-scripts have no network access.
-
-## Tests
-
-```
-for t in test/*.js; do node $t; done
-```
+A fan project, not affiliated with Roblox Corporation. Roblox's pictures, sounds and places belong to their owners.
