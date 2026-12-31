@@ -32,10 +32,13 @@ half a minute or longer, and answers come late for the first seconds. With sever
 
 Only let people run scripts in your game if you trust them, and only open place files you trust.
 
-## What doesn't work here
+## What comes from Roblox
 
-A page on GitHub can't fetch anything from Roblox. So the Catalog has no pictures, T-shirts don't show in the game, and
-Toolbox models and anything that places load by ID are missing.
+Catalog pictures, T-shirts, Toolbox models and what places load by ID come from Roblox through a small Cloudflare Worker.
+You never need to log in or enter a cookie here, and this page never asks for one. If those things stop loading, the Worker
+has lost its access or is busy; everything else keeps working.
+
+The Toolbox's Inventory tab stays empty, as the page doesn't know who you are on Roblox.
 
 ## Files
 
